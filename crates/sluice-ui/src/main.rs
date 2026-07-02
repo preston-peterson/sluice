@@ -1542,11 +1542,30 @@ fn bandwidth_ext_installed() -> bool {
 }
 
 /// Hide the app's own tray icon when the extension (which has its own Show/Quit) is the top-bar
-/// presence, so there's a single Sluice item up top.
-fn sync_tray_visibility(app: &tauri::AppHandle) {
+/// presence, so there's a single Sluice item up top. Call on the main thread (GTK).
+fn sync_tray_visibility(app: &tauri::AppHandle, ext_enabled: bool) {
     if let Some(tray) = app.tray_by_id("sluice") {
-        let _ = tray.set_visible(!bandwidth_ext_enabled());
+        let _ = tray.set_visible(!ext_enabled);
     }
+}
+
+/// Apply the enabled state: keep `enabled-extensions` in sync (so it loads at the next login) AND
+/// ask the running shell to load/unload it now (instant, once the shell knows the extension). This
+/// shells out to `gsettings`/`gnome-extensions`, so it MUST run off the UI thread.
+fn apply_bandwidth_indicator(enabled: bool) {
+    let mut list = enabled_extensions();
+    let has = list.iter().any(|u| u == BW_EXT_UUID);
+    if enabled && !has {
+        list.push(BW_EXT_UUID.to_string());
+        write_enabled_extensions(&list);
+    } else if !enabled && has {
+        list.retain(|u| u != BW_EXT_UUID);
+        write_enabled_extensions(&list);
+    }
+    let action = if enabled { "enable" } else { "disable" };
+    let _ = std::process::Command::new("gnome-extensions")
+        .args([action, BW_EXT_UUID])
+        .status();
 }
 
 /// State for the Settings "Show bandwidth in the top bar" toggle (#36).
@@ -1557,31 +1576,29 @@ struct BwIndicator {
 }
 
 #[tauri::command]
-fn get_bandwidth_indicator() -> BwIndicator {
-    BwIndicator {
+async fn get_bandwidth_indicator() -> BwIndicator {
+    tauri::async_runtime::spawn_blocking(|| BwIndicator {
         installed: bandwidth_ext_installed(),
         enabled: bandwidth_ext_enabled(),
-    }
+    })
+    .await
+    .unwrap_or(BwIndicator {
+        installed: false,
+        enabled: false,
+    })
 }
 
 /// Enable/disable the bundled bandwidth extension (the top-bar indicator) and hide/show the app's
-/// own tray icon to keep a single Sluice item in the top bar. GNOME only loads extensions at login,
-/// so enabling appears after the next log out/in. Returns the resulting enabled state.
+/// own tray icon so there's a single Sluice item up top. The gsettings/gnome-extensions calls run
+/// off the UI thread (they'd otherwise stall the window — cf. #34). Returns the resulting state.
 #[tauri::command]
-fn set_bandwidth_indicator(app: tauri::AppHandle, enabled: bool) -> bool {
-    let mut list = enabled_extensions();
-    let has = list.iter().any(|u| u == BW_EXT_UUID);
-    if enabled && !has {
-        list.push(BW_EXT_UUID.to_string());
-        write_enabled_extensions(&list);
-    } else if !enabled && has {
-        list.retain(|u| u != BW_EXT_UUID);
-        write_enabled_extensions(&list);
-    }
-    if let Some(tray) = app.tray_by_id("sluice") {
-        let _ = tray.set_visible(!enabled);
-    }
-    bandwidth_ext_enabled()
+async fn set_bandwidth_indicator(app: tauri::AppHandle, enabled: bool) -> bool {
+    let _ = tauri::async_runtime::spawn_blocking(move || apply_bandwidth_indicator(enabled)).await;
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || sync_tray_visibility(&app2, enabled));
+    tauri::async_runtime::spawn_blocking(bandwidth_ext_enabled)
+        .await
+        .unwrap_or(enabled)
 }
 
 /// Engine connection state shipped to the header indicator (FR-083).
@@ -2005,8 +2022,18 @@ fn main() {
                 tracing::warn!(error = %e, "tray unavailable; continuing without it");
             }
             // If the bundled bandwidth extension is the top-bar presence, hide the app's own tray
-            // icon so there's a single Sluice item up top (#36).
-            sync_tray_visibility(&app_handle);
+            // icon so there's a single Sluice item up top (#36). Check off the UI thread (gsettings
+            // spawn), then flip visibility back on the main thread.
+            {
+                let h = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let enabled = tauri::async_runtime::spawn_blocking(bandwidth_ext_enabled)
+                        .await
+                        .unwrap_or(false);
+                    let h2 = h.clone();
+                    let _ = h.run_on_main_thread(move || sync_tray_visibility(&h2, enabled));
+                });
+            }
             // Window/taskbar icon = the same signal-rings mark as the tray.
             if let Some(win) = app.get_webview_window("main") {
                 if let Ok(icon) =
