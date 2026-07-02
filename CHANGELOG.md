@@ -20,8 +20,10 @@ follows [Semantic Versioning](https://semver.org/).
   in the top bar”**. Turning it on enables the bundled extension **and hides Sluice's own tray icon**,
   so there's a single Sluice item in the top bar — the indicator's own menu switches units, picks the
   interface, and opens/quits Sluice. Takes effect after a log out/in (GNOME loads extensions at
-  login). The extension carries the earlier polish (coloured ↓/↑ arrows, a titled menu header, and a
-  fixed-width rate so the graph doesn't jitter).
+  login). The indicator has a **text** or **sparkline** mode, **user-pickable up/down colours**
+  (default download = blue, upload = green, matching the in-app graph), bold fixed-width rates that
+  don't jitter, and a **logarithmic graph scale** (default on) so normal traffic stays visible next
+  to spikes.
 
 ## [0.1.16] — 2026-07-02
 
