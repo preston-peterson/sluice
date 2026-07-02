@@ -4,18 +4,20 @@
     spacing: 6px;
 }
 
-.sluice-bw-text {
-    font-feature-settings: "tnum";
-}
-
-/* Graph mode: one label per direction, each in a fixed-width, right-aligned slot with tabular
-   figures — so a changing digit count never shifts the sparkline or the other number. Colour +
-   weight are applied inline (from the user's chosen colours), so they aren't set here. */
+/* Both modes: one label per direction, each in a fixed-width, right-aligned slot with tabular
+   figures — so a changing digit count never shifts the other number (or the sparkline). Colour +
+   bold weight are applied inline (from the user's chosen colours). Graph mode uses the same panel
+   font as text mode; only the reserved width differs (compact "⌄1023K" vs full "⌄ 999 KB/s"). */
+.sluice-bw-text,
 .sluice-bw-num {
-    font-size: 8.5pt;
     font-feature-settings: "tnum";
     text-align: right;
-    min-width: 44px; /* covers the widest single rate, e.g. "⌄1023K" */
+}
+.sluice-bw-num {
+    min-width: 54px;
+}
+.sluice-bw-text {
+    min-width: 84px;
 }
 
 .sluice-bw-graph {
