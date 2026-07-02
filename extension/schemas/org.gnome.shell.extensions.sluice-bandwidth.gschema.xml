@@ -48,6 +48,11 @@
       <default>78</default>
       <summary>Sparkline width in pixels (graph mode)</summary>
     </key>
+    <key name="log-scale" type="b">
+      <default>true</default>
+      <summary>Scale the graph logarithmically</summary>
+      <description>Expands low traffic and compresses spikes so detail is visible across a wide range.</description>
+    </key>
     <key name="down-color" type="s">
       <default>"#3b7bff"</default>
       <summary>Colour for the download (⌄) rate</summary>

@@ -212,11 +212,18 @@ class SluiceBwIndicator extends PanelMenu.Button {
                 max = Math.max(max, p.dn, p.up);
             const stepX = w / (n - 1);
 
+            // Fraction of the amplitude a value gets. Logarithmic (default) expands low traffic and
+            // compresses spikes, so normal traffic stays visible even next to a big peak; linear is
+            // a straight value/max.
+            const logScale = this._settings.get_boolean('log-scale');
+            const denom = logScale ? Math.log1p(max) : max;
+            const frac = v => (denom <= 0 ? 0 : (logScale ? Math.log1p(v) : v) / denom);
+
             // upload grows UP from the midline
             cr.setSourceRGBA(...upRgba);
             cr.moveTo(0, mid);
             for (let i = 0; i < n; i++)
-                cr.lineTo(i * stepX, mid - (hist[i].up / max) * amp);
+                cr.lineTo(i * stepX, mid - frac(hist[i].up) * amp);
             cr.lineTo((n - 1) * stepX, mid);
             cr.closePath();
             cr.fill();
@@ -225,7 +232,7 @@ class SluiceBwIndicator extends PanelMenu.Button {
             cr.setSourceRGBA(...dnRgba);
             cr.moveTo(0, mid);
             for (let i = 0; i < n; i++)
-                cr.lineTo(i * stepX, mid + (hist[i].dn / max) * amp);
+                cr.lineTo(i * stepX, mid + frac(hist[i].dn) * amp);
             cr.lineTo((n - 1) * stepX, mid);
             cr.closePath();
             cr.fill();
@@ -422,6 +429,10 @@ class SluiceBwIndicator extends PanelMenu.Button {
             break;
         case 'graph-width':
             this._rebuildIndicator();
+            break;
+        case 'log-scale':
+            if (this._graph)
+                this._graph.queue_repaint();
             break;
         case 'down-color':
         case 'up-color':

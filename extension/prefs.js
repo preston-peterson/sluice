@@ -104,6 +104,13 @@ export default class SluiceBandwidthPrefs extends ExtensionPreferences {
         gwRow.connect('notify::value', r => settings.set_int('graph-width', Math.round(r.value)));
         disp.add(gwRow);
 
+        const logRow = new Adw.SwitchRow({
+            title: 'Logarithmic graph scale',
+            subtitle: 'Keeps normal traffic visible next to spikes (graph mode only)',
+        });
+        settings.bind('log-scale', logRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        disp.add(logRow);
+
         // ---- Colours -----------------------------------------------------
         const colours = new Adw.PreferencesGroup({
             title: 'Colours',
