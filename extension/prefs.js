@@ -2,10 +2,32 @@
 
 import Adw from 'gi://Adw';
 import Gtk from 'gi://Gtk';
+import Gdk from 'gi://Gdk';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+
+function rgbaToHex(rgba) {
+    const h = v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');
+    return `#${h(rgba.red)}${h(rgba.green)}${h(rgba.blue)}`;
+}
+
+// An Adw row with a colour-picker button bound to a "#rrggbb" string setting.
+function colorRow(settings, key, title) {
+    const row = new Adw.ActionRow({title});
+    const btn = new Gtk.ColorDialogButton({
+        dialog: new Gtk.ColorDialog({with_alpha: false}),
+        valign: Gtk.Align.CENTER,
+    });
+    const rgba = new Gdk.RGBA();
+    if (rgba.parse(settings.get_string(key)))
+        btn.set_rgba(rgba);
+    btn.connect('notify::rgba', () => settings.set_string(key, rgbaToHex(btn.get_rgba())));
+    row.add_suffix(btn);
+    row.activatable_widget = btn;
+    return row;
+}
 
 // The picker lists non-loopback interfaces (VPN tunnels included, so they can be watched
 // deliberately); only ephemeral veth pairs are hidden. "Automatic" in the indicator sums physical
@@ -63,11 +85,11 @@ export default class SluiceBandwidthPrefs extends ExtensionPreferences {
             r => settings.set_string('units', r.selected === 1 ? 'bits' : 'bytes'));
         disp.add(unitsRow);
 
-        const dnRow = new Adw.SwitchRow({title: 'Show download (↓, green)'});
+        const dnRow = new Adw.SwitchRow({title: 'Show download (⌄)'});
         settings.bind('show-down', dnRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         disp.add(dnRow);
 
-        const upRow = new Adw.SwitchRow({title: 'Show upload (↑, blue)'});
+        const upRow = new Adw.SwitchRow({title: 'Show upload (⌃)'});
         settings.bind('show-up', upRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         disp.add(upRow);
 
@@ -81,6 +103,15 @@ export default class SluiceBandwidthPrefs extends ExtensionPreferences {
         });
         gwRow.connect('notify::value', r => settings.set_int('graph-width', Math.round(r.value)));
         disp.add(gwRow);
+
+        // ---- Colours -----------------------------------------------------
+        const colours = new Adw.PreferencesGroup({
+            title: 'Colours',
+            description: 'Applied to both the text rates and the graph.',
+        });
+        page.add(colours);
+        colours.add(colorRow(settings, 'down-color', 'Download (⌄)'));
+        colours.add(colorRow(settings, 'up-color', 'Upload (⌃)'));
 
         // ---- Source ------------------------------------------------------
         const src = new Adw.PreferencesGroup({title: 'Source'});

@@ -15,11 +15,18 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-// Match the in-app graph: download (rx) = blue, upload (tx) = green.
-const DOWN_RGBA = [0.231, 0.482, 1.0, 0.9]; // #3b7bff blue (download)
-const UP_RGBA = [0.275, 0.816, 0.498, 0.9]; // #46d07f green (upload)
-const DOWN_HEX = '#3b7bff';
-const UP_HEX = '#46d07f';
+// Default colours (user-configurable in Settings): download = blue, upload = green — matching the
+// in-app graph.
+const DEFAULT_DN = '#3b7bff';
+const DEFAULT_UP = '#46d07f';
+
+// Parse "#rrggbb" into a Cairo [r, g, b, a] tuple (white on failure).
+function hexToRgba(hex, alpha) {
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec((hex || '').trim());
+    if (!m)
+        return [1, 1, 1, alpha];
+    return [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255, alpha];
+}
 
 // A physical NIC has a backing device under /sys; loopback, veth, docker, VPN tunnels (tailscale0,
 // wg*, tun*), bridges etc. do not. "Automatic" sums physical NICs only, so VPN traffic (which also
@@ -134,10 +141,9 @@ class SluiceBwIndicator extends PanelMenu.Button {
 
     _rebuildIndicator() {
         this._box.destroy_all_children();
-        this._label = null;
+        this._dnLabel = null;
+        this._upLabel = null;
         this._graph = null;
-        this._graphDn = null;
-        this._graphUp = null;
 
         if (!this._settings.get_boolean('show-rates')) {
             this._box.add_child(new St.Icon({
@@ -147,7 +153,8 @@ class SluiceBwIndicator extends PanelMenu.Button {
             return;
         }
 
-        if (this._settings.get_string('display-mode') === 'graph') {
+        const graph = this._settings.get_string('display-mode') === 'graph';
+        if (graph) {
             this._graph = new St.DrawingArea({
                 width: this._settings.get_int('graph-width'),
                 y_expand: true,
@@ -156,29 +163,30 @@ class SluiceBwIndicator extends PanelMenu.Button {
             });
             this._graph.connect('repaint', area => this._drawGraph(area));
             this._box.add_child(this._graph);
-
-            // Two separate labels — each in its own fixed-width slot (so a changing digit count
-            // never shifts anything) and coloured via CSS (reliable, unlike inline Pango markup).
-            this._graphDn = new St.Label({
-                style_class: 'sluice-bw-num sluice-bw-dn',
-                y_align: Clutter.ActorAlign.CENTER,
-            });
-            this._graphUp = new St.Label({
-                style_class: 'sluice-bw-num sluice-bw-up',
-                y_align: Clutter.ActorAlign.CENTER,
-            });
-            this._graphDn.clutter_text.set_line_wrap(false);
-            this._graphUp.clutter_text.set_line_wrap(false);
-            this._box.add_child(this._graphDn);
-            this._box.add_child(this._graphUp);
-        } else {
-            this._label = new St.Label({
-                y_align: Clutter.ActorAlign.CENTER,
-                style_class: 'sluice-bw-text',
-                text: '…',
-            });
-            this._box.add_child(this._label);
         }
+
+        // One label per direction. In graph mode each sits in its own fixed-width slot (so a changing
+        // digit count never shifts the sparkline or the other number). Colour + weight are set inline
+        // from the user's chosen colours (reliable, unlike inline Pango markup colour).
+        const cls = graph ? 'sluice-bw-num' : 'sluice-bw-text';
+        this._dnLabel = new St.Label({style_class: cls, y_align: Clutter.ActorAlign.CENTER});
+        this._upLabel = new St.Label({style_class: cls, y_align: Clutter.ActorAlign.CENTER});
+        this._dnLabel.clutter_text.set_line_wrap(false);
+        this._upLabel.clutter_text.set_line_wrap(false);
+        this._box.add_child(this._dnLabel);
+        this._box.add_child(this._upLabel);
+        this._applyColors();
+    }
+
+    _applyColors() {
+        const dn = this._settings.get_string('down-color') || DEFAULT_DN;
+        const up = this._settings.get_string('up-color') || DEFAULT_UP;
+        if (this._dnLabel)
+            this._dnLabel.set_style(`color: ${dn}; font-weight: bold;`);
+        if (this._upLabel)
+            this._upLabel.set_style(`color: ${up}; font-weight: bold;`);
+        if (this._graph)
+            this._graph.queue_repaint();
     }
 
     _drawGraph(area) {
@@ -186,6 +194,8 @@ class SluiceBwIndicator extends PanelMenu.Button {
         const [w, h] = area.get_surface_size();
         const mid = h / 2;
         const amp = mid - 1;
+        const upRgba = hexToRgba(this._settings.get_string('up-color') || DEFAULT_UP, 0.9);
+        const dnRgba = hexToRgba(this._settings.get_string('down-color') || DEFAULT_DN, 0.9);
 
         // midline
         cr.setSourceRGBA(1, 1, 1, 0.18);
@@ -202,8 +212,8 @@ class SluiceBwIndicator extends PanelMenu.Button {
                 max = Math.max(max, p.dn, p.up);
             const stepX = w / (n - 1);
 
-            // upload (green) grows UP from the midline
-            cr.setSourceRGBA(...UP_RGBA);
+            // upload grows UP from the midline
+            cr.setSourceRGBA(...upRgba);
             cr.moveTo(0, mid);
             for (let i = 0; i < n; i++)
                 cr.lineTo(i * stepX, mid - (hist[i].up / max) * amp);
@@ -211,8 +221,8 @@ class SluiceBwIndicator extends PanelMenu.Button {
             cr.closePath();
             cr.fill();
 
-            // download (blue) grows DOWN from the midline
-            cr.setSourceRGBA(...DOWN_RGBA);
+            // download grows DOWN from the midline
+            cr.setSourceRGBA(...dnRgba);
             cr.moveTo(0, mid);
             for (let i = 0; i < n; i++)
                 cr.lineTo(i * stepX, mid + (hist[i].dn / max) * amp);
@@ -344,6 +354,9 @@ class SluiceBwIndicator extends PanelMenu.Button {
         const {dn, up} = this._lastRates;
         const showDn = this._settings.get_boolean('show-down');
         const showUp = this._settings.get_boolean('show-up');
+        const graph = this._settings.get_string('display-mode') === 'graph';
+        const dnC = this._settings.get_string('down-color') || DEFAULT_DN;
+        const upC = this._settings.get_string('up-color') || DEFAULT_UP;
 
         if (this._headItem) {
             const iface = this._settings.get_string('interface') || 'all physical';
@@ -352,25 +365,16 @@ class SluiceBwIndicator extends PanelMenu.Button {
         }
         if (this._rateItem)
             this._rateItem.label.clutter_text.set_markup(
-                `<span color="${DOWN_HEX}">⌄</span> <b>${fmtRate(dn, units)}</b>` +
-                `      <span color="${UP_HEX}">⌃</span> <b>${fmtRate(up, units)}</b>`);
+                `<span color="${dnC}">⌄</span> <b>${fmtRate(dn, units)}</b>` +
+                `      <span color="${upC}">⌃</span> <b>${fmtRate(up, units)}</b>`);
 
-        if (this._label) {
-            const parts = [];
-            if (showDn)
-                parts.push(`<span color="${DOWN_HEX}">⌄</span> ${fmtRate(dn, units)}`);
-            if (showUp)
-                parts.push(`<span color="${UP_HEX}">⌃</span> ${fmtRate(up, units)}`);
-            this._label.clutter_text.set_markup(parts.join('   ') || '—');
+        if (this._dnLabel) {
+            this._dnLabel.text = graph ? `⌄${fmtShort(dn, units)}` : `⌄ ${fmtRate(dn, units)}`;
+            this._dnLabel.visible = showDn;
         }
-
-        if (this._graphDn) {
-            this._graphDn.text = `⌄${fmtShort(dn, units)}`;
-            this._graphDn.visible = showDn;
-        }
-        if (this._graphUp) {
-            this._graphUp.text = `⌃${fmtShort(up, units)}`;
-            this._graphUp.visible = showUp;
+        if (this._upLabel) {
+            this._upLabel.text = graph ? `⌃${fmtShort(up, units)}` : `⌃ ${fmtRate(up, units)}`;
+            this._upLabel.visible = showUp;
         }
 
         if (this._graph)
@@ -418,6 +422,11 @@ class SluiceBwIndicator extends PanelMenu.Button {
             break;
         case 'graph-width':
             this._rebuildIndicator();
+            break;
+        case 'down-color':
+        case 'up-color':
+            this._applyColors();
+            this._updateDisplay();
             break;
         case 'show-down':
         case 'show-up':

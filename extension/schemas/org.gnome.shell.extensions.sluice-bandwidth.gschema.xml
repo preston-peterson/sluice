@@ -48,5 +48,13 @@
       <default>78</default>
       <summary>Sparkline width in pixels (graph mode)</summary>
     </key>
+    <key name="down-color" type="s">
+      <default>"#3b7bff"</default>
+      <summary>Colour for the download (⌄) rate</summary>
+    </key>
+    <key name="up-color" type="s">
+      <default>"#46d07f"</default>
+      <summary>Colour for the upload (⌃) rate</summary>
+    </key>
   </schema>
 </schemalist>

@@ -9,19 +9,13 @@
 }
 
 /* Graph mode: one label per direction, each in a fixed-width, right-aligned slot with tabular
-   figures — so a changing digit count never shifts the sparkline or the other number. Colours here
-   (not inline markup) to match the in-app graph: download = blue, upload = green. */
+   figures — so a changing digit count never shifts the sparkline or the other number. Colour +
+   weight are applied inline (from the user's chosen colours), so they aren't set here. */
 .sluice-bw-num {
     font-size: 8.5pt;
     font-feature-settings: "tnum";
     text-align: right;
     min-width: 44px; /* covers the widest single rate, e.g. "⌄1023K" */
-}
-.sluice-bw-dn {
-    color: #3b7bff;
-}
-.sluice-bw-up {
-    color: #46d07f;
 }
 
 .sluice-bw-graph {
