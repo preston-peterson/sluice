@@ -3,7 +3,7 @@ Categories={{categories}}
 {{#if comment}}
 Comment={{comment}}
 {{/if}}
-Exec={{exec}}
+Exec=env GDK_BACKEND=x11 {{exec}}
 StartupWMClass={{exec}}
 Icon={{icon}}
 Name=Sluice

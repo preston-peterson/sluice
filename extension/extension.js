@@ -2,7 +2,7 @@
 //
 // Self-contained: reads /proc/net/dev directly (~1 Hz), no network access, no root, and no
 // dependency on Sluice running. Two display modes — text rates or a compact up/down sparkline.
-// Colour convention everywhere: download = green (↓), upload = blue (↑).
+// Colour convention everywhere (matches the in-app graph): download = blue (⌄), upload = green (⌃).
 
 import GObject from 'gi://GObject';
 import St from 'gi://St';
@@ -15,10 +15,11 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-const DOWN_RGBA = [0.341, 0.890, 0.529, 0.85]; // #57e389 green
-const UP_RGBA = [0.384, 0.627, 0.918, 0.85];   // #62a0ea blue
-const DOWN_HEX = '#57e389';
-const UP_HEX = '#62a0ea';
+// Match the in-app graph: download (rx) = blue, upload (tx) = green.
+const DOWN_RGBA = [0.231, 0.482, 1.0, 0.9]; // #3b7bff blue (download)
+const UP_RGBA = [0.275, 0.816, 0.498, 0.9]; // #46d07f green (upload)
+const DOWN_HEX = '#3b7bff';
+const UP_HEX = '#46d07f';
 
 // A physical NIC has a backing device under /sys; loopback, veth, docker, VPN tunnels (tailscale0,
 // wg*, tun*), bridges etc. do not. "Automatic" sums physical NICs only, so VPN traffic (which also
@@ -192,7 +193,7 @@ class SluiceBwIndicator extends PanelMenu.Button {
                 max = Math.max(max, p.dn, p.up);
             const stepX = w / (n - 1);
 
-            // upload (blue) grows UP from the midline
+            // upload (green) grows UP from the midline
             cr.setSourceRGBA(...UP_RGBA);
             cr.moveTo(0, mid);
             for (let i = 0; i < n; i++)
@@ -201,7 +202,7 @@ class SluiceBwIndicator extends PanelMenu.Button {
             cr.closePath();
             cr.fill();
 
-            // download (green) grows DOWN from the midline
+            // download (blue) grows DOWN from the midline
             cr.setSourceRGBA(...DOWN_RGBA);
             cr.moveTo(0, mid);
             for (let i = 0; i < n; i++)
@@ -340,15 +341,15 @@ class SluiceBwIndicator extends PanelMenu.Button {
         }
         if (this._rateItem)
             this._rateItem.label.clutter_text.set_markup(
-                `<span color="${DOWN_HEX}">↓</span> <b>${fmtRate(dn, units)}</b>` +
-                `      <span color="${UP_HEX}">↑</span> <b>${fmtRate(up, units)}</b>`);
+                `<span color="${DOWN_HEX}">⌄</span> <b>${fmtRate(dn, units)}</b>` +
+                `      <span color="${UP_HEX}">⌃</span> <b>${fmtRate(up, units)}</b>`);
 
         if (this._label) {
             const parts = [];
             if (showDn)
-                parts.push(`<span color="${DOWN_HEX}">↓</span> ${fmtRate(dn, units)}`);
+                parts.push(`<span color="${DOWN_HEX}">⌄</span> ${fmtRate(dn, units)}`);
             if (showUp)
-                parts.push(`<span color="${UP_HEX}">↑</span> ${fmtRate(up, units)}`);
+                parts.push(`<span color="${UP_HEX}">⌃</span> ${fmtRate(up, units)}`);
             this._label.clutter_text.set_markup(parts.join('   ') || '—');
         }
 
@@ -356,9 +357,9 @@ class SluiceBwIndicator extends PanelMenu.Button {
             // Single line so it fits the panel height (two stacked lines clip on a ~26px top bar).
             const parts = [];
             if (showDn)
-                parts.push(`<span color="${DOWN_HEX}">↓${fmtShort(dn, units)}</span>`);
+                parts.push(`<span color="${DOWN_HEX}">⌄${fmtShort(dn, units)}</span>`);
             if (showUp)
-                parts.push(`<span color="${UP_HEX}">↑${fmtShort(up, units)}</span>`);
+                parts.push(`<span color="${UP_HEX}">⌃${fmtShort(up, units)}</span>`);
             this._graphLabel.clutter_text.set_markup(parts.join(' ') || ' ');
         }
 

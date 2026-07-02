@@ -15,7 +15,9 @@
     font-size: 8.5pt;
     font-feature-settings: "tnum";
     text-align: right;
-    min-width: 66px;
+    /* Reserve room for the widest rate so the number changing digits never resizes the item
+       (which shoved the sparkline around). Covers e.g. "⌄1023K ⌃1023K". */
+    min-width: 82px;
 }
 
 .sluice-bw-graph {

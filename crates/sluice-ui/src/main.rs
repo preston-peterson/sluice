@@ -1439,7 +1439,7 @@ fn set_autostart(enabled: bool) -> Result<(), String> {
              Type=Application\n\
              Name=Sluice\n\
              Comment=Application firewall & network monitor\n\
-             Exec={} --hidden\n\
+             Exec=env GDK_BACKEND=x11 {} --hidden\n\
              Icon=sluice-ui\n\
              Terminal=false\n\
              X-GNOME-Autostart-enabled=true\n",
