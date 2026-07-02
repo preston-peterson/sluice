@@ -84,4 +84,12 @@ fi
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications 2>/dev/null || true
 command -v gtk-update-icon-cache  >/dev/null 2>&1 && gtk-update-icon-cache  -q -f /usr/share/icons/hicolor 2>/dev/null || true
 
+# Compile the bundled GNOME Shell extension's GSettings schema (the top-bar bandwidth indicator).
+# The extension ships with Sluice; the user enables it from Settings ("Show bandwidth in the top
+# bar"), and GNOME loads it at the next login.
+EXT_SCHEMAS="/usr/share/gnome-shell/extensions/sluice-bandwidth@preston-peterson.github.io/schemas"
+if [ -d "$EXT_SCHEMAS" ] && command -v glib-compile-schemas >/dev/null 2>&1; then
+  glib-compile-schemas "$EXT_SCHEMAS" 2>/dev/null || true
+fi
+
 exit 0

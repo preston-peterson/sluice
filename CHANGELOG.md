@@ -6,7 +6,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- **The bandwidth top-bar indicator is now part of Sluice.** The GNOME Shell indicator ships **inside
+  the package** (no separate install) and is controlled from **Settings → Display → “Show bandwidth
+  in the top bar”**. Turning it on enables the bundled extension **and hides Sluice's own tray icon**,
+  so there's a single Sluice item in the top bar — the indicator's own menu switches units, picks the
+  interface, and opens/quits Sluice. Takes effect after a log out/in (GNOME loads extensions at
+  login). The extension carries the earlier polish (coloured ↓/↑ arrows, a titled menu header, and a
+  fixed-width rate so the graph doesn't jitter).
 
 ## [0.1.16] — 2026-07-02
 

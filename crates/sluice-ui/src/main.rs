@@ -1477,6 +1477,113 @@ fn history_clear(state: State<AppState>) -> bool {
         .unwrap_or(false)
 }
 
+/// UUID of the bundled GNOME Shell bandwidth extension (the top-bar indicator, #36). It ships in the
+/// package; Sluice manages its enabled state from Settings.
+const BW_EXT_UUID: &str = "sluice-bandwidth@preston-peterson.github.io";
+
+/// Parse a gsettings string-array literal, e.g. `['a@b', 'c@d']` or `@as []`.
+fn parse_gsettings_strv(s: &str) -> Vec<String> {
+    let s = s.trim().trim_start_matches("@as").trim();
+    let s = s.strip_prefix('[').unwrap_or(s);
+    let s = s.strip_suffix(']').unwrap_or(s);
+    s.split(',')
+        .map(|t| t.trim().trim_matches(['\'', '"']).trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+/// GNOME's `enabled-extensions` list (empty on any failure / non-GNOME session).
+fn enabled_extensions() -> Vec<String> {
+    run_stdout(
+        "gsettings",
+        &["get", "org.gnome.shell", "enabled-extensions"],
+    )
+    .map(|s| parse_gsettings_strv(&s))
+    .unwrap_or_default()
+}
+
+fn write_enabled_extensions(list: &[String]) -> bool {
+    let arg = format!(
+        "[{}]",
+        list.iter()
+            .map(|u| format!("'{u}'"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    std::process::Command::new("gsettings")
+        .args(["set", "org.gnome.shell", "enabled-extensions", &arg])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn bandwidth_ext_enabled() -> bool {
+    enabled_extensions().iter().any(|u| u == BW_EXT_UUID)
+}
+
+/// Is the bundled extension present on disk (system package dir, or a per-user dev install)?
+fn bandwidth_ext_installed() -> bool {
+    if std::path::Path::new(&format!(
+        "/usr/share/gnome-shell/extensions/{BW_EXT_UUID}/metadata.json"
+    ))
+    .exists()
+    {
+        return true;
+    }
+    std::env::var_os("HOME")
+        .map(|h| {
+            std::path::Path::new(&h)
+                .join(".local/share/gnome-shell/extensions")
+                .join(BW_EXT_UUID)
+                .join("metadata.json")
+                .exists()
+        })
+        .unwrap_or(false)
+}
+
+/// Hide the app's own tray icon when the extension (which has its own Show/Quit) is the top-bar
+/// presence, so there's a single Sluice item up top.
+fn sync_tray_visibility(app: &tauri::AppHandle) {
+    if let Some(tray) = app.tray_by_id("sluice") {
+        let _ = tray.set_visible(!bandwidth_ext_enabled());
+    }
+}
+
+/// State for the Settings "Show bandwidth in the top bar" toggle (#36).
+#[derive(Serialize)]
+struct BwIndicator {
+    installed: bool,
+    enabled: bool,
+}
+
+#[tauri::command]
+fn get_bandwidth_indicator() -> BwIndicator {
+    BwIndicator {
+        installed: bandwidth_ext_installed(),
+        enabled: bandwidth_ext_enabled(),
+    }
+}
+
+/// Enable/disable the bundled bandwidth extension (the top-bar indicator) and hide/show the app's
+/// own tray icon to keep a single Sluice item in the top bar. GNOME only loads extensions at login,
+/// so enabling appears after the next log out/in. Returns the resulting enabled state.
+#[tauri::command]
+fn set_bandwidth_indicator(app: tauri::AppHandle, enabled: bool) -> bool {
+    let mut list = enabled_extensions();
+    let has = list.iter().any(|u| u == BW_EXT_UUID);
+    if enabled && !has {
+        list.push(BW_EXT_UUID.to_string());
+        write_enabled_extensions(&list);
+    } else if !enabled && has {
+        list.retain(|u| u != BW_EXT_UUID);
+        write_enabled_extensions(&list);
+    }
+    if let Some(tray) = app.tray_by_id("sluice") {
+        let _ = tray.set_visible(!enabled);
+    }
+    bandwidth_ext_enabled()
+}
+
 /// Engine connection state shipped to the header indicator (FR-083).
 #[derive(Serialize)]
 struct EngineStatus {
@@ -1877,7 +1984,9 @@ fn main() {
             restart_app,
             describe_process,
             get_autostart,
-            set_autostart
+            set_autostart,
+            get_bandwidth_indicator,
+            set_bandwidth_indicator
         ])
         .on_window_event(|window, event| match event {
             // Close = hide to tray and keep running (FR-080). Quit from the tray menu to exit.
@@ -1895,6 +2004,9 @@ fn main() {
             if let Err(e) = build_tray(&app_handle) {
                 tracing::warn!(error = %e, "tray unavailable; continuing without it");
             }
+            // If the bundled bandwidth extension is the top-bar presence, hide the app's own tray
+            // icon so there's a single Sluice item up top (#36).
+            sync_tray_visibility(&app_handle);
             // Window/taskbar icon = the same signal-rings mark as the tray.
             if let Some(win) = app.get_webview_window("main") {
                 if let Ok(icon) =
