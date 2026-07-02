@@ -230,6 +230,40 @@ main { flex: 1; display: flex; min-height: 0; }
   vertical-align: middle;
 }
 
+/* Reviewed/trusted marker (#37) — quiet outlined chip in the allowed colour. */
+.reviewed-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--allowed);
+  border: 1px solid var(--allowed);
+  border-radius: 999px;
+  padding: 0 6px;
+  margin-left: 4px;
+  vertical-align: middle;
+  opacity: 0.9;
+}
+
+/* "Mark reviewed" toggle on the Apps tab. */
+.app-review {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+.app-review:hover {
+  border-color: var(--accent);
+}
+.app-review.on {
+  color: var(--allowed);
+  border-color: var(--allowed);
+}
+
 /* Known-port chips (DNS, HTTPS, SSH, …): a quiet, outlined chip — de-emphasized vs the
    filled accent NEW badge. */
 .dns-badge,

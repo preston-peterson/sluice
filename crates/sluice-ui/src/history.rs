@@ -76,6 +76,10 @@ impl History {
                 at_ms INTEGER NOT NULL,
                 level TEXT, priority TEXT, what TEXT,
                 text TEXT, process TEXT, host TEXT
+            );
+            CREATE TABLE IF NOT EXISTS reviewed (
+                process TEXT PRIMARY KEY,
+                at_ms INTEGER NOT NULL
             );",
         )?;
         // Migrate older DBs created before the `inbound` column existed (the CREATE above only
@@ -216,6 +220,7 @@ impl History {
                     last_ms: r.get::<_, i64>(5)?.to_string(),
                     posture: String::new(),
                     rules: 0,
+                    reviewed: false,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -527,6 +532,30 @@ impl History {
     pub fn clear_alerts(&self) -> rusqlite::Result<()> {
         self.conn.execute("DELETE FROM alerts", [])?;
         Ok(())
+    }
+
+    /// Mark or unmark an app (process path) as reviewed/trusted (#37). Persisted, separate from the
+    /// engine's firewall rules — this is a UI triage layer only.
+    pub fn set_reviewed(&self, process: &str, reviewed: bool, at_ms: i64) -> rusqlite::Result<()> {
+        if reviewed {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO reviewed (process, at_ms) VALUES (?1, ?2)",
+                params![process, at_ms],
+            )?;
+        } else {
+            self.conn
+                .execute("DELETE FROM reviewed WHERE process = ?1", params![process])?;
+        }
+        Ok(())
+    }
+
+    /// The set of reviewed process paths.
+    pub fn reviewed_set(&self) -> rusqlite::Result<std::collections::HashSet<String>> {
+        let mut stmt = self.conn.prepare("SELECT process FROM reviewed")?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows.into_iter().collect())
     }
 
     /// Distinct process paths ever recorded — used to seed the "new app" detector (FR-051).

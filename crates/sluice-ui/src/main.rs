@@ -685,6 +685,7 @@ struct AppInventory {
     last_ms: String,
     posture: String, // allowed | blocked | mixed | monitoring
     rules: u32,
+    reviewed: bool, // user marked this app reviewed/trusted (#37)
 }
 
 /// One destination in the Destinations permissions view (#11): activity from history plus the
@@ -1846,17 +1847,39 @@ fn set_inbound(state: State<AppState>, enforce: bool, allow: Vec<PortDto>) -> Ru
 /// posture is "monitoring" with no rule count — per-host control lives in the per-app drill-down.
 #[tauri::command]
 fn apps_inventory(state: State<AppState>) -> Vec<AppInventory> {
-    let mut apps = state
-        .history
-        .lock()
-        .ok()
-        .and_then(|h| h.apps().ok())
-        .unwrap_or_default();
+    let (mut apps, reviewed) = match state.history.lock() {
+        Ok(h) => (
+            h.apps().unwrap_or_default(),
+            h.reviewed_set().unwrap_or_default(),
+        ),
+        Err(_) => (Vec::new(), Default::default()),
+    };
     for a in &mut apps {
         a.posture = "monitoring".to_string();
         a.rules = 0;
+        a.reviewed = reviewed.contains(&a.app);
     }
     apps
+}
+
+/// Mark/unmark an app as reviewed/trusted (#37). UI triage only — never touches engine rules.
+#[tauri::command]
+fn set_reviewed(state: State<AppState>, process: String, reviewed: bool) {
+    if let Ok(h) = state.history.lock() {
+        let _ = h.set_reviewed(&process, reviewed, now_unix_ms() as i64);
+    }
+}
+
+/// The list of reviewed process paths, so the UI can suppress NEW + filter on load.
+#[tauri::command]
+fn list_reviewed(state: State<AppState>) -> Vec<String> {
+    state
+        .history
+        .lock()
+        .ok()
+        .and_then(|h| h.reviewed_set().ok())
+        .map(|s| s.into_iter().collect())
+        .unwrap_or_default()
 }
 
 /// Destinations permissions view (#11): every destination reached, with real posture from the
@@ -1994,6 +2017,8 @@ fn main() {
             dest_history,
             port_history,
             dests_inventory,
+            set_reviewed,
+            list_reviewed,
             usage,
             apps_inventory,
             get_retention,
@@ -2126,11 +2151,17 @@ fn main() {
                     // the initial burst (so a fresh/empty history doesn't fire dozens at once);
                     // we still learn the baseline during it.
                     let mut known: HashSet<String> = match bridge_history.lock() {
-                        Ok(h) => h
-                            .distinct_processes()
-                            .unwrap_or_default()
-                            .into_iter()
-                            .collect(),
+                        Ok(h) => {
+                            let mut k: HashSet<String> = h
+                                .distinct_processes()
+                                .unwrap_or_default()
+                                .into_iter()
+                                .collect();
+                            // Reviewed/trusted apps never count as "new" (#37) — even after the
+                            // user clears history, so their approval sticks.
+                            k.extend(h.reviewed_set().unwrap_or_default());
+                            k
+                        }
                         Err(_) => HashSet::new(),
                     };
                     let startup = std::time::Instant::now();
