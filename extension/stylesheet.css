@@ -8,16 +8,20 @@
     font-feature-settings: "tnum";
 }
 
-/* The inline ↑/↓ labels next to the sparkline in graph mode. A fixed min-width (right-aligned,
-   tabular figures) reserves space for the widest rate, so the number changing width doesn't shove
-   the sparkline back and forth. */
-.sluice-bw-mini {
+/* Graph mode: one label per direction, each in a fixed-width, right-aligned slot with tabular
+   figures — so a changing digit count never shifts the sparkline or the other number. Colours here
+   (not inline markup) to match the in-app graph: download = blue, upload = green. */
+.sluice-bw-num {
     font-size: 8.5pt;
     font-feature-settings: "tnum";
     text-align: right;
-    /* Reserve room for the widest rate so the number changing digits never resizes the item
-       (which shoved the sparkline around). Covers e.g. "⌄1023K ⌃1023K". */
-    min-width: 82px;
+    min-width: 44px; /* covers the widest single rate, e.g. "⌄1023K" */
+}
+.sluice-bw-dn {
+    color: #3b7bff;
+}
+.sluice-bw-up {
+    color: #46d07f;
 }
 
 .sluice-bw-graph {

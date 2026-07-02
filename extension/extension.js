@@ -136,7 +136,8 @@ class SluiceBwIndicator extends PanelMenu.Button {
         this._box.destroy_all_children();
         this._label = null;
         this._graph = null;
-        this._graphLabel = null;
+        this._graphDn = null;
+        this._graphUp = null;
 
         if (!this._settings.get_boolean('show-rates')) {
             this._box.add_child(new St.Icon({
@@ -156,12 +157,20 @@ class SluiceBwIndicator extends PanelMenu.Button {
             this._graph.connect('repaint', area => this._drawGraph(area));
             this._box.add_child(this._graph);
 
-            this._graphLabel = new St.Label({
-                style_class: 'sluice-bw-mini',
+            // Two separate labels — each in its own fixed-width slot (so a changing digit count
+            // never shifts anything) and coloured via CSS (reliable, unlike inline Pango markup).
+            this._graphDn = new St.Label({
+                style_class: 'sluice-bw-num sluice-bw-dn',
                 y_align: Clutter.ActorAlign.CENTER,
             });
-            this._graphLabel.clutter_text.set_line_wrap(false);
-            this._box.add_child(this._graphLabel);
+            this._graphUp = new St.Label({
+                style_class: 'sluice-bw-num sluice-bw-up',
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            this._graphDn.clutter_text.set_line_wrap(false);
+            this._graphUp.clutter_text.set_line_wrap(false);
+            this._box.add_child(this._graphDn);
+            this._box.add_child(this._graphUp);
         } else {
             this._label = new St.Label({
                 y_align: Clutter.ActorAlign.CENTER,
@@ -355,14 +364,13 @@ class SluiceBwIndicator extends PanelMenu.Button {
             this._label.clutter_text.set_markup(parts.join('   ') || '—');
         }
 
-        if (this._graphLabel) {
-            // Single line so it fits the panel height (two stacked lines clip on a ~26px top bar).
-            const parts = [];
-            if (showDn)
-                parts.push(`<span color="${DOWN_HEX}">⌄${fmtShort(dn, units)}</span>`);
-            if (showUp)
-                parts.push(`<span color="${UP_HEX}">⌃${fmtShort(up, units)}</span>`);
-            this._graphLabel.clutter_text.set_markup(parts.join(' ') || ' ');
+        if (this._graphDn) {
+            this._graphDn.text = `⌄${fmtShort(dn, units)}`;
+            this._graphDn.visible = showDn;
+        }
+        if (this._graphUp) {
+            this._graphUp.text = `⌃${fmtShort(up, units)}`;
+            this._graphUp.visible = showUp;
         }
 
         if (this._graph)
