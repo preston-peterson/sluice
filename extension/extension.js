@@ -248,7 +248,9 @@ class SluiceBwIndicator extends PanelMenu.Button {
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._addAction('Settings…', () => this._ext.openPreferences());
-        this._addAction('Open Sluice', () => this._spawn(['sluice-ui']));
+        // GDK_BACKEND=x11 avoids a GNOME/WebKitGTK Wayland input-region bug that makes Sluice's
+        // window controls unresponsive; the .desktop launcher sets it too.
+        this._addAction('Open Sluice', () => this._spawn(['env', 'GDK_BACKEND=x11', 'sluice-ui']));
         this._addAction('Quit Sluice', () => this._spawn(['pkill', '-x', 'sluice-ui']));
     }
 
