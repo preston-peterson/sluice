@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Window controls could go unresponsive on GNOME 50 (Wayland).** The window's input region drifted
+  out of sync with what was drawn, so minimize/maximize/close ignored clicks until a resize/maximize
+  re-synced it. Sluice now runs on **XWayland** (`GDK_BACKEND=x11`) by default, which avoids the bug;
+  set `GDK_BACKEND=wayland` to opt back into native Wayland.
+
 ### Changed
 
 - **The bandwidth top-bar indicator is now part of Sluice.** The GNOME Shell indicator ships **inside

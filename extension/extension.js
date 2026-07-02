@@ -353,12 +353,13 @@ class SluiceBwIndicator extends PanelMenu.Button {
         }
 
         if (this._graphLabel) {
-            const lines = [];
-            if (showUp)
-                lines.push(`<span color="${UP_HEX}">↑ ${fmtShort(up, units)}</span>`);
+            // Single line so it fits the panel height (two stacked lines clip on a ~26px top bar).
+            const parts = [];
             if (showDn)
-                lines.push(`<span color="${DOWN_HEX}">↓ ${fmtShort(dn, units)}</span>`);
-            this._graphLabel.clutter_text.set_markup(lines.join('\n') || ' ');
+                parts.push(`<span color="${DOWN_HEX}">↓${fmtShort(dn, units)}</span>`);
+            if (showUp)
+                parts.push(`<span color="${UP_HEX}">↑${fmtShort(up, units)}</span>`);
+            this._graphLabel.clutter_text.set_markup(parts.join(' ') || ' ');
         }
 
         if (this._graph)

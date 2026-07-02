@@ -1907,6 +1907,14 @@ fn main() {
     if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
+    // On some GNOME/WebKitGTK Wayland versions (seen on GNOME 50) the window's input region drifts
+    // out of sync with what's drawn, so min/max/close ignore clicks until a resize/maximize re-syncs
+    // it. Running on XWayland (the X11 GDK backend) avoids the bug entirely. Default to it, but honour
+    // an explicit GDK_BACKEND (so anyone who prefers native Wayland can set GDK_BACKEND=wayland). This
+    // is a no-op on real X11 sessions. Must run before any GTK init.
+    if std::env::var_os("GDK_BACKEND").is_none() {
+        std::env::set_var("GDK_BACKEND", "x11");
+    }
 
     tracing_subscriber::fmt()
         .with_env_filter(
