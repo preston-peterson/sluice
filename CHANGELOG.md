@@ -6,8 +6,19 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Mark apps reviewed.** Clicking **Allow** now marks the app *reviewed/trusted* — under Sluice's
+  default-allow model there's usually nothing to unblock, so Allow previously did nothing while
+  implying it had. Reviewed apps drop the **NEW** badge (showing a quiet **✓ reviewed** marker
+  instead), never fire new-app alerts (even after clearing history), and can be filtered with the
+  new **Unreviewed** toolbar toggle; the Apps tab gets a per-app **Mark reviewed** switch. This is a
+  triage layer only — firewall enforcement still comes solely from your block rules.
+
 ### Fixed
 
+- **Quick Allow/Block from the Usage/Destinations drill-downs failed on named hosts** — it sent the
+  hostname where the engine needs the destination IP. It now sends the IP, like the feed does.
 - **Window controls could go unresponsive on GNOME 50 (Wayland).** The window's input region drifted
   out of sync with what was drawn, so minimize/maximize/close ignored clicks until a resize/maximize
   re-synced it. Sluice now runs on **XWayland** (`GDK_BACKEND=x11`) by default, which avoids the bug;
