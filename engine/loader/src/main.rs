@@ -619,6 +619,7 @@ impl SluiceEngine for EngineSvc {
         let cfg = self.inbound.lock().unwrap().get();
         Ok(Response::new(InboundPolicy {
             enforce: cfg.enforce,
+            public: cfg.public,
             allow: cfg
                 .allow
                 .into_iter()
@@ -637,6 +638,7 @@ impl SluiceEngine for EngineSvc {
         let p = req.into_inner();
         let cfg = nft::InboundConfig {
             enforce: p.enforce,
+            public: p.public,
             allow: p
                 .allow
                 .into_iter()

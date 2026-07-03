@@ -6,7 +6,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Public-network mode.** A one-click lockdown for untrusted networks (hotel/café/airport wifi):
+  inbound goes default-deny with your allow-list **suspended, not changed** — nothing unsolicited
+  gets in, while your own browsing, replies, and loopback keep working. An amber **🔒 Public
+  network** pill stays in the header while it's on (click it to manage); turning it off asks for
+  confirmation and restores your exact prior posture. Toggle in the **Inbound** view.
+- Default-deny inbound now always accepts **essential ICMPv6 neighbor discovery** (NS/NA/RA) — a
+  default-deny input chain that drops NDP breaks IPv6 entirely.
 
 ## [0.1.17] — 2026-07-02
 

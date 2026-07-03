@@ -65,6 +65,25 @@ body {
 .engine.ok .dot { background: var(--allowed); box-shadow: 0 0 6px var(--allowed); }
 .engine.off .dot { background: var(--blocked); }
 
+/* Public-network lockdown pill (#38): unmissable while active; clicking opens the Inbound view. */
+.public-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 11px;
+  border: 1px solid var(--pending);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pending) 16%, var(--bg));
+  color: var(--pending);
+  cursor: pointer;
+  margin-left: 8px;
+  white-space: nowrap;
+}
+.public-pill:hover { filter: brightness(1.15); }
+
 .mode-ctl { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .mode-ctl select {
   font: inherit;

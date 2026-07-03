@@ -27,6 +27,7 @@
         <span id="engine" class="engine off" title="">
           <span class="dot"></span><span id="engine-text">engine: …</span>
         </span>
+        <button id="public-pill" class="public-pill hidden" type="button" title="Public-network mode is ON — inbound is locked down, your allow-list is suspended. Click to manage.">🔒 Public network</button>
         <span class="vsep"></span>
         <div class="counts">
           <button type="button" class="count new" aria-pressed="false"><b id="c-new">0</b> new</button>
@@ -253,6 +254,18 @@
               <div class="set-d" id="inb-mode-d">Observe — inbound is watched but not blocked.</div>
             </div>
             <button id="inb-toggle" class="toggle-btn" type="button" aria-pressed="false">Observe</button>
+          </div>
+          <div class="set-row" id="inb-public-row">
+            <div>
+              <div class="set-t">🔒 Public network</div>
+              <div class="set-d">
+                For untrusted networks (hotel, café, airport wifi): locks inbound down completely —
+                your allow-list is <b>suspended, not changed</b> (nothing unsolicited gets in; your
+                own browsing and replies still work). Turn it off when you're back on a trusted
+                network and your allow-list returns exactly as it was.
+              </div>
+            </div>
+            <button id="inb-public" class="toggle-btn" type="button" aria-pressed="false">Off</button>
           </div>
           <div class="set-sect">
             <div class="set-sect-h">Allowed inbound ports</div>

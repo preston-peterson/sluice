@@ -30,6 +30,11 @@ message InboundAllow {
 message InboundPolicy {
   bool enforce = 1; // false = observe (no nftables); true = default-deny inbound + allow-list
   repeated InboundAllow allow = 2;
+  // Public-network mode (#38): lock down inbound on untrusted networks (hotel/café wifi) —
+  // enforce default-deny while SUSPENDING the allow-list (only established/related + loopback +
+  // essential ICMPv6 ND survive). Implies enforce; `enforce`/`allow` are preserved untouched so
+  // switching it off restores the exact prior posture.
+  bool public = 3;
 }
 
 message WatchRequest {}

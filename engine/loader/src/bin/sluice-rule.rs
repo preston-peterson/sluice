@@ -69,7 +69,13 @@ async fn main() -> anyhow::Result<()> {
                 .into_inner();
             println!(
                 "inbound: {}",
-                if p.enforce { "ENFORCING" } else { "observe" }
+                if p.public {
+                    "PUBLIC-NETWORK lockdown (allow-list suspended)"
+                } else if p.enforce {
+                    "ENFORCING"
+                } else {
+                    "observe"
+                }
             );
             for a in p.allow {
                 println!("  allow {}:{}", a.proto, a.port);
@@ -87,8 +93,18 @@ async fn main() -> anyhow::Result<()> {
                     })
                 })
                 .collect();
+            // Preserve public-network mode (#38) — this subcommand edits enforce/allow only.
+            let public = client
+                .get_inbound_policy(InboundQuery {})
+                .await
+                .map(|r| r.into_inner().public)
+                .unwrap_or(false);
             let ack = client
-                .set_inbound_policy(InboundPolicy { enforce, allow })
+                .set_inbound_policy(InboundPolicy {
+                    enforce,
+                    allow,
+                    public,
+                })
                 .await?
                 .into_inner();
             println!(

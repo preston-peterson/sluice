@@ -478,6 +478,8 @@ struct PortDto {
 struct InboundDto {
     enforce: bool,
     allow: Vec<PortDto>,
+    /// Public-network mode (#38): inbound locked down, allow-list suspended (implies enforce).
+    public: bool,
 }
 
 fn engine_get_inbound(uds: &str) -> Result<InboundDto, String> {
@@ -490,6 +492,7 @@ fn engine_get_inbound(uds: &str) -> Result<InboundDto, String> {
             .into_inner();
         Ok(InboundDto {
             enforce: p.enforce,
+            public: p.public,
             allow: p
                 .allow
                 .into_iter()
@@ -502,12 +505,18 @@ fn engine_get_inbound(uds: &str) -> Result<InboundDto, String> {
     })
 }
 
-fn engine_set_inbound(uds: &str, enforce: bool, allow: Vec<PortDto>) -> Result<(), String> {
+fn engine_set_inbound(
+    uds: &str,
+    enforce: bool,
+    allow: Vec<PortDto>,
+    public: bool,
+) -> Result<(), String> {
     engine_block_on(async {
         let mut c = engine_connect(uds).await.map_err(|e| e.to_string())?;
         let ack = c
             .set_inbound_policy(sluice_proto::InboundPolicy {
                 enforce,
+                public,
                 allow: allow
                     .into_iter()
                     .map(|p| sluice_proto::InboundAllow {
@@ -1819,17 +1828,25 @@ fn get_inbound(state: State<AppState>) -> InboundDto {
     engine_get_inbound(&state.engine_uds).unwrap_or(InboundDto {
         enforce: false,
         allow: Vec::new(),
+        public: false,
     })
 }
 
 /// Replace the inbound posture (enforce + allow-list). Enabling enforce is gated by a confirm
 /// dialog in the UI (informational — you're responsible for allowing SSH/services you need).
 #[tauri::command]
-fn set_inbound(state: State<AppState>, enforce: bool, allow: Vec<PortDto>) -> RuleResult {
-    match engine_set_inbound(&state.engine_uds, enforce, allow) {
+fn set_inbound(
+    state: State<AppState>,
+    enforce: bool,
+    allow: Vec<PortDto>,
+    public: bool,
+) -> RuleResult {
+    match engine_set_inbound(&state.engine_uds, enforce, allow, public) {
         Ok(()) => RuleResult {
             ok: true,
-            message: if enforce {
+            message: if public {
+                "public-network lockdown".to_string()
+            } else if enforce {
                 "inbound enforcing".to_string()
             } else {
                 "inbound observe".to_string()

@@ -32,6 +32,18 @@ pub struct InboundConfig {
     pub enforce: bool,
     #[serde(default)]
     pub allow: Vec<AllowPort>,
+    /// Public-network mode (#38): lock down inbound for untrusted networks — enforce default-deny
+    /// with the allow-list SUSPENDED (not modified), so switching it off restores the exact prior
+    /// posture. Implies enforcement regardless of `enforce`.
+    #[serde(default)]
+    pub public: bool,
+}
+
+impl InboundConfig {
+    /// Whether the nftables table should be installed (public mode forces enforcement on).
+    pub fn active(&self) -> bool {
+        self.enforce || self.public
+    }
 }
 
 /// Owns the inbound config + its on-disk mirror, and drives the nftables table.
@@ -56,12 +68,9 @@ impl Inbound {
     /// On startup: clear any stale table, then enforce if the saved posture says so.
     pub fn startup(&self) {
         let _ = teardown();
-        if self.cfg.enforce {
+        if self.cfg.active() {
             match apply(&self.cfg) {
-                Ok(()) => eprintln!(
-                    "[sluice] inbound ENFORCING (default-deny + {} allow rule(s))",
-                    self.cfg.allow.len()
-                ),
+                Ok(()) => eprintln!("[sluice] inbound {}", posture_line(&self.cfg)),
                 Err(e) => eprintln!("[sluice] WARN: inbound enforce failed: {e}"),
             }
         } else {
@@ -72,22 +81,14 @@ impl Inbound {
     /// Replace the posture: persist + apply (or tear down).
     pub fn set(&mut self, cfg: InboundConfig) -> Result<(), String> {
         // Apply first so a bad ruleset doesn't get persisted as the active posture.
-        if cfg.enforce {
+        if cfg.active() {
             apply(&cfg).map_err(|e| e.to_string())?;
         } else {
             teardown().map_err(|e| e.to_string())?;
         }
         self.cfg = cfg;
         self.save().map_err(|e| e.to_string())?;
-        eprintln!(
-            "[sluice] inbound {} ({} allow rule(s))",
-            if self.cfg.enforce {
-                "ENFORCING"
-            } else {
-                "observe"
-            },
-            self.cfg.allow.len()
-        );
+        eprintln!("[sluice] inbound {}", posture_line(&self.cfg));
         Ok(())
     }
 
@@ -102,21 +103,46 @@ impl Inbound {
     }
 }
 
+/// One-line posture description for the journal.
+fn posture_line(cfg: &InboundConfig) -> String {
+    if cfg.public {
+        format!(
+            "PUBLIC-NETWORK lockdown (allow-list suspended: {} rule(s) held)",
+            cfg.allow.len()
+        )
+    } else if cfg.enforce {
+        format!(
+            "ENFORCING (default-deny + {} allow rule(s))",
+            cfg.allow.len()
+        )
+    } else {
+        "observe (enforcement off)".to_string()
+    }
+}
+
 /// Remove the engine's nftables table — call on exit so inbound reopens.
 pub fn teardown() -> std::io::Result<()> {
     // "add then delete" so it never errors whether or not the table currently exists.
     nft("add table inet sluice\ndelete table inet sluice\n")
 }
 
-/// Apply the default-deny input chain with the config's allow-list (atomic replace).
+/// Apply the default-deny input chain with the config's allow-list (atomic replace). In
+/// public-network mode (#38) the allow-list is suspended: no user port is opened.
 fn apply(cfg: &InboundConfig) -> std::io::Result<()> {
+    nft(&ruleset(cfg))
+}
+
+/// Build the full nftables ruleset for a posture (separated from apply() for testability).
+fn ruleset(cfg: &InboundConfig) -> String {
     let mut tcp = Vec::new();
     let mut udp = Vec::new();
-    for a in &cfg.allow {
-        if a.proto.eq_ignore_ascii_case("udp") {
-            udp.push(a.port)
-        } else {
-            tcp.push(a.port)
+    if !cfg.public {
+        for a in &cfg.allow {
+            if a.proto.eq_ignore_ascii_case("udp") {
+                udp.push(a.port)
+            } else {
+                tcp.push(a.port)
+            }
         }
     }
     let ports = |v: &[u16]| {
@@ -130,6 +156,12 @@ fn apply(cfg: &InboundConfig) -> std::io::Result<()> {
     rules.push_str("    ct state established,related accept\n");
     rules.push_str("    iif \"lo\" accept\n");
     rules.push_str("    ct state invalid drop\n");
+    // Essential ICMPv6 neighbor discovery — without these a default-deny input breaks IPv6
+    // entirely (no NDP = no v6 neighbor resolution, no SLAAC). Structural, like established/
+    // related; kept in public-network mode too.
+    rules.push_str(
+        "    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept\n",
+    );
     if !tcp.is_empty() {
         rules.push_str(&format!("    tcp dport {{ {} }} accept\n", ports(&tcp)));
     }
@@ -145,7 +177,7 @@ fn apply(cfg: &InboundConfig) -> std::io::Result<()> {
     ));
 
     // Atomic replace: add (ensures exists) → delete → add fresh, all in one `nft -f` transaction.
-    let ruleset = format!(
+    format!(
         "add table inet sluice\n\
          delete table inet sluice\n\
          add table inet sluice {{\n\
@@ -154,8 +186,7 @@ fn apply(cfg: &InboundConfig) -> std::io::Result<()> {
          {rules}\
          \x20 }}\n\
          }}\n"
-    );
-    nft(&ruleset)
+    )
 }
 
 /// Pipe a ruleset to `nft -f -`.
@@ -180,4 +211,58 @@ fn nft(ruleset: &str) -> std::io::Result<()> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(enforce: bool, public: bool) -> InboundConfig {
+        InboundConfig {
+            enforce,
+            public,
+            allow: vec![
+                AllowPort {
+                    proto: "tcp".into(),
+                    port: 22,
+                },
+                AllowPort {
+                    proto: "udp".into(),
+                    port: 5353,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn enforce_opens_the_allow_list() {
+        let r = ruleset(&cfg(true, false));
+        assert!(r.contains("tcp dport { 22 } accept"));
+        assert!(r.contains("udp dport { 5353 } accept"));
+        assert!(r.contains("policy drop"));
+    }
+
+    #[test]
+    fn public_mode_suspends_the_allow_list() {
+        let r = ruleset(&cfg(true, true));
+        assert!(!r.contains("dport"), "no user port may be open: {r}");
+        assert!(r.contains("ct state established,related accept"));
+        assert!(r.contains("iif \"lo\" accept"));
+        assert!(r.contains("policy drop"));
+    }
+
+    #[test]
+    fn icmpv6_neighbor_discovery_always_survives() {
+        for c in [cfg(true, false), cfg(true, true)] {
+            let r = ruleset(&c);
+            assert!(r.contains("nd-neighbor-solicit"), "v6 ND must be accepted");
+        }
+    }
+
+    #[test]
+    fn public_implies_active_and_preserves_the_list() {
+        let c = cfg(false, true); // observe + public -> still installs the table
+        assert!(c.active());
+        assert_eq!(c.allow.len(), 2, "allow-list is suspended, not modified");
+    }
 }
