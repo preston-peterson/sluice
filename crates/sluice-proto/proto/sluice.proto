@@ -47,10 +47,15 @@ message WatchRequest {}
 // A persistent firewall rule (E3.1: deny by destination IPv4, optionally a specific port).
 // Allow rules are implicit under default-allow, so `action` is block for now.
 message Rule {
-  string id = 1;       // stable id: "v4:<ip>:<port>" (port 0 = any port)
+  string id = 1;       // stable id: "v4:<ip>:<port>", or "name:<host>:<port>" for a name-rule
   uint32 action = 2;   // 1 = block
-  string dst_ip = 3;   // IPv4 (E3.1 is v4-only)
-  uint32 dst_port = 4; // host byte order; 0 = any port to this IP
+  string dst_ip = 3;   // IP rule: the destination IP (empty for a name-rule)
+  uint32 dst_port = 4; // host byte order; 0 = any port to this IP/host
+  // #E4.1 name-rules: block by hostname. Set dst_host on SetRule (instead of dst_ip) to create one;
+  // the engine keeps its resolved IPs in the kernel maps via the DNS snoop. Pattern is exact or
+  // `*.suffix`. derived_ips (list only) = how many resolved IPs it's currently blocking.
+  string dst_host = 5;
+  uint32 derived_ips = 6;
 }
 message RuleId { string id = 1; }
 message RuleAck { bool ok = 1; string error = 2; } // ok=false ⇒ error explains (e.g. safelisted)

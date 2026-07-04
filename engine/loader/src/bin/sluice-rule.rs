@@ -3,7 +3,8 @@
 //! Run as the owner (or root) while `sluice-engine` is up:
 //!   sluice-rule list
 //!   sluice-rule block <ip> [port]     # port omitted / 0 = any port to that IP
-//!   sluice-rule remove <id>           # id from `list`, e.g. v4:1.2.3.4:443
+//!   sluice-rule block-host <host> [port]   # #E4.1 block by name (exact or *.suffix); DNS-tracked
+//!   sluice-rule remove <id>           # id from `list`, e.g. v4:1.2.3.4:443 or name:host:443
 //!   sluice-rule inbound               # show inbound posture
 //!   sluice-rule inbound-set on|off [tcp:PORT|udp:PORT ...]   # set inbound policy
 //!   sluice-rule lockdown [status|on|off] [--force]   # arm/disarm fail-closed lockdown (#27)
@@ -47,10 +48,32 @@ async fn main() -> anyhow::Result<()> {
                     action: 1,
                     dst_ip: ip.clone(),
                     dst_port: port,
+                    dst_host: String::new(),
+                    derived_ips: 0,
                 })
                 .await?
                 .into_inner();
             println!("block {ip}:{port} -> ok={} {}", ack.ok, ack.error);
+            if !ack.ok {
+                std::process::exit(1);
+            }
+        }
+        // #E4.1: block by hostname (exact or *.suffix). The engine tracks its resolved IPs via DNS.
+        "block-host" => {
+            let host = args.get(2).cloned().unwrap_or_default();
+            let port: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(0);
+            let ack = client
+                .set_rule(Rule {
+                    id: String::new(),
+                    action: 1,
+                    dst_ip: String::new(),
+                    dst_port: port,
+                    dst_host: host.clone(),
+                    derived_ips: 0,
+                })
+                .await?
+                .into_inner();
+            println!("block-host {host}:{port} -> ok={} {}", ack.ok, ack.error);
             if !ack.ok {
                 std::process::exit(1);
             }
@@ -206,7 +229,18 @@ async fn main() -> anyhow::Result<()> {
                 println!("(no rules)");
             }
             for r in list.rules {
-                println!("{}  block {}:{}", r.id, r.dst_ip, r.dst_port);
+                if !r.dst_host.is_empty() {
+                    println!(
+                        "{}  block {}:{} ({} IP{})",
+                        r.id,
+                        r.dst_host,
+                        r.dst_port,
+                        r.derived_ips,
+                        if r.derived_ips == 1 { "" } else { "s" }
+                    );
+                } else {
+                    println!("{}  block {}:{}", r.id, r.dst_ip, r.dst_port);
+                }
             }
         }
     }

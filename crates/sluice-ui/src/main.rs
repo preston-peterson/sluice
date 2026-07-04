@@ -339,6 +339,33 @@ fn engine_set_rule(uds: &str, ip: &str, port: u32) -> Result<(), String> {
                 action: 1,
                 dst_ip: ip.to_string(),
                 dst_port: port,
+                dst_host: String::new(),
+                derived_ips: 0,
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .into_inner();
+        if ack.ok {
+            Ok(())
+        } else {
+            Err(ack.error)
+        }
+    })
+}
+
+/// `SetRule(block by name)` — #E4.1. Creates a name-rule; the engine tracks its resolved IPs via
+/// the DNS snoop. Pattern is exact (`host`) or `*.suffix`. port 0 = any port.
+fn engine_set_name_rule(uds: &str, host: &str, port: u32) -> Result<(), String> {
+    engine_block_on(async {
+        let mut c = engine_connect(uds).await.map_err(|e| e.to_string())?;
+        let ack = c
+            .set_rule(sluice_proto::Rule {
+                id: String::new(),
+                action: 1,
+                dst_ip: String::new(),
+                dst_port: port,
+                dst_host: host.to_string(),
+                derived_ips: 0,
             })
             .await
             .map_err(|e| e.to_string())?
@@ -380,19 +407,38 @@ fn engine_list_rules(uds: &str) -> Result<Vec<RuleDto>, String> {
         Ok(list
             .rules
             .into_iter()
-            .map(|r| RuleDto {
-                name: r.id,
-                action: "deny".to_string(),
-                app: String::new(),
-                host: r.dst_ip.clone(),
-                detail: if r.dst_port == 0 {
-                    format!("dest.ip={} (any port)", r.dst_ip)
+            .map(|r| {
+                // #E4.1: a name-rule (dst_host set) shows the host + how many resolved IPs it blocks.
+                let is_name = !r.dst_host.is_empty();
+                let port = if r.dst_port == 0 {
+                    "any port".to_string()
                 } else {
-                    format!("dest.ip={} port={}", r.dst_ip, r.dst_port)
-                },
-                source: "engine".to_string(),
-                system: false,
-                removable: true,
+                    format!("port {}", r.dst_port)
+                };
+                let (host, detail) = if is_name {
+                    (
+                        r.dst_host.clone(),
+                        format!(
+                            "host={} · {} · {} IP{} blocked",
+                            r.dst_host,
+                            port,
+                            r.derived_ips,
+                            if r.derived_ips == 1 { "" } else { "s" }
+                        ),
+                    )
+                } else {
+                    (r.dst_ip.clone(), format!("dest.ip={} · {}", r.dst_ip, port))
+                };
+                RuleDto {
+                    name: r.id,
+                    action: "deny".to_string(),
+                    app: String::new(),
+                    host,
+                    detail,
+                    source: "engine".to_string(),
+                    system: false,
+                    removable: true,
+                }
             })
             .collect())
     })
@@ -1863,6 +1909,30 @@ fn create_rule(
     engine_create_rule(&state.engine_uds, action, parse_scope(&scope), &host, port)
 }
 
+/// #E4.1 — block by **hostname** (a name-rule): the engine keeps the host's resolved IPs in the
+/// kernel maps via the DNS snoop, so IP rotation doesn't defeat it. Distinct from `create_rule`
+/// (IP+port keyed). Block-only (default-allow ⇒ allow-by-name is a no-op). `port = 0` ⇒ any port.
+#[tauri::command]
+fn block_host_name(state: State<AppState>, host: String, port: u32) -> RuleResult {
+    let h = host.trim();
+    if h.is_empty() || is_protected_host(h) {
+        return RuleResult {
+            ok: false,
+            message: format!("refused: '{h}' can't be blocked by name (empty or protected)"),
+        };
+    }
+    match engine_set_name_rule(&state.engine_uds, h, port) {
+        Ok(()) => RuleResult {
+            ok: true,
+            message: format!("blocking {h} (all its IPs)"),
+        },
+        Err(e) => RuleResult {
+            ok: false,
+            message: e,
+        },
+    }
+}
+
 /// List all engine rules for the panel.
 #[tauri::command]
 fn list_rules(state: State<AppState>) -> Vec<RuleDto> {
@@ -2107,6 +2177,7 @@ fn main() {
             set_inbound,
             set_lockdown,
             create_rule,
+            block_host_name,
             list_rules,
             remove_rule,
             focus_window,

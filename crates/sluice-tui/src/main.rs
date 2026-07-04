@@ -529,7 +529,16 @@ fn to_rule_rows(rules: Vec<Rule>) -> Vec<RuleRow> {
         .into_iter()
         .map(|r| RuleRow {
             id: r.id,
-            dst_ip: r.dst_ip,
+            // #E4.1: a name-rule shows the host (with its live IP count) instead of a single IP.
+            dst_ip: if !r.dst_host.is_empty() {
+                if r.derived_ips > 0 {
+                    format!("{} ({} IPs)", r.dst_host, r.derived_ips)
+                } else {
+                    r.dst_host
+                }
+            } else {
+                r.dst_ip
+            },
             dst_port: r.dst_port,
         })
         .collect()
@@ -594,6 +603,8 @@ async fn run_cmd(c: &mut Client, cmd: Cmd, tx: &mpsc::Sender<Msg>) -> Result<()>
                     action: 1,
                     dst_ip: ip.clone(),
                     dst_port: port,
+                    dst_host: String::new(),
+                    derived_ips: 0,
                 })
                 .await?
                 .into_inner();

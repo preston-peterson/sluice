@@ -47,19 +47,39 @@ impl DnsCache {
         }
         m.insert(ip, (name, Instant::now()));
     }
+
+    /// Snapshot of the currently-fresh (ip, name) pairs — used to seed a new name-rule (#E4.1) with
+    /// the IPs already known for that host, so blocking takes effect immediately.
+    pub fn snapshot(&self) -> Vec<(IpAddr, String)> {
+        let m = self.0.lock().unwrap();
+        m.iter()
+            .filter(|(_, (_, seen))| seen.elapsed().as_secs() < DNS_TTL_SECS)
+            .map(|(ip, (name, _))| (*ip, name.clone()))
+            .collect()
+    }
 }
 
 /// Start the snoop on a dedicated thread (blocking `recv`). Failures (e.g. missing privilege)
 /// are logged and leave the cache empty — names just won't appear; nothing else breaks.
-pub fn spawn_snoop(cache: DnsCache) {
+///
+/// `on_answers` is called with the (ip, name) pairs from each response AFTER they're cached — used
+/// by name-rules (#E4.1) to keep the `BLOCKLIST` maps in sync as a blocked host's IPs rotate. It
+/// runs on the snoop thread, so it must be quick + `Send`; a no-op closure keeps the old behaviour.
+pub fn spawn_snoop<F>(cache: DnsCache, on_answers: F)
+where
+    F: Fn(&[(IpAddr, String)]) + Send + 'static,
+{
     std::thread::spawn(move || {
-        if let Err(e) = run(&cache) {
+        if let Err(e) = run(&cache, &on_answers) {
             eprintln!("[sluice] DNS snoop disabled ({e}); feed will show IPs without names");
         }
     });
 }
 
-fn run(cache: &DnsCache) -> std::io::Result<()> {
+fn run<F>(cache: &DnsCache, on_answers: &F) -> std::io::Result<()>
+where
+    F: Fn(&[(IpAddr, String)]),
+{
     // AF_PACKET/SOCK_DGRAM: data starts at the IP header, uniform across link types.
     let proto = ETH_P_IP.to_be() as i32;
     let fd = unsafe { libc::socket(libc::AF_PACKET, libc::SOCK_DGRAM, proto) };
@@ -74,8 +94,12 @@ fn run(cache: &DnsCache) -> std::io::Result<()> {
             continue;
         }
         if let Some(payload) = ipv4_udp_from_port53(&buf[..n as usize]) {
-            for (ip, name) in parse_dns_answers(payload) {
-                cache.insert(ip, name);
+            let answers = parse_dns_answers(payload);
+            for (ip, name) in &answers {
+                cache.insert(*ip, name.clone());
+            }
+            if !answers.is_empty() {
+                on_answers(&answers); // drive name-rules (#E4.1); no-op when there are none
             }
         }
     }

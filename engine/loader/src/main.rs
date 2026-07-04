@@ -148,7 +148,14 @@ async fn main() -> anyhow::Result<()> {
 
     // DNS snoop (E4): an IP→hostname cache populated from DNS responses, used to label events.
     let dns_cache = dns::DnsCache::default();
-    dns::spawn_snoop(dns_cache.clone());
+    // #E4.1: feed each DNS answer to the rule engine so name-rules keep their resolved IPs current in
+    // the BLOCKLIST maps as they rotate. No-op on the snoop's hot path when there are no name-rules.
+    let rules_for_dns = rules.clone();
+    dns::spawn_snoop(dns_cache.clone(), move |answers| {
+        if let Ok(mut r) = rules_for_dns.lock() {
+            r.apply_name_matches(answers);
+        }
+    });
 
     // UI link: an event bus the gRPC server fans out to connected clients + the decision RPCs.
     let (events_tx, _) = broadcast::channel::<PbConnEvent>(1024);
@@ -217,9 +224,10 @@ async fn main() -> anyhow::Result<()> {
             let tx = events_tx.clone();
             let st = Arc::clone(&rules);
             let inb = Arc::clone(&inbound);
+            let dc = dns_cache.clone();
             let path = PathBuf::from(&uds);
             tokio::spawn(async move {
-                if let Err(e) = serve_engine_grpc(tx, st, inb, &path, uid).await {
+                if let Err(e) = serve_engine_grpc(tx, st, inb, dc, &path, uid).await {
                     eprintln!("[sluice] gRPC engine server stopped: {e:#}");
                 }
             });
@@ -425,12 +433,26 @@ fn attach_one(bpf: &mut Ebpf, name: &str, cgroup: &File) -> anyhow::Result<()> {
 
 // ----- rule store ----------------------------------------------------------------------
 
-/// A persisted deny rule (dst IP v4/v6, optional port; `port == 0` ⇒ any port).
-#[derive(Serialize, Deserialize, Clone)]
+/// A persisted deny rule. Either an IP rule (`ip` set) or a name-rule (`host` set, #E4.1);
+/// `port == 0` ⇒ any port. Backward compatible with the old `{ip, port}` files — `host` just
+/// defaults to none, and a missing `ip` is fine for a name-rule.
+#[derive(Serialize, Deserialize, Clone, Default)]
 struct StoredRule {
-    ip: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
     #[serde(default)]
     port: u16,
+}
+
+/// A name-rule at runtime (#E4.1): a host pattern whose current IPs are kept in the `BLOCKLIST` maps
+/// by the DNS snoop. `derived` is the set of `(ip, port)` entries we've added for it, so removing the
+/// rule cleans them up. Not persisted — re-learned from DNS (only `host` + `port` are stored).
+struct NameRule {
+    host: String,
+    port: u16,
+    derived: std::collections::HashSet<(IpAddr, u16)>,
 }
 
 /// Stable rule id, e.g. `v4:1.2.3.4:443` or `v6:[2606:4700::1]:443` (`:0` = any port). Opaque key —
@@ -439,6 +461,25 @@ fn rule_id(ip: &IpAddr, port: u16) -> String {
     match ip {
         IpAddr::V4(_) => format!("v4:{ip}:{port}"),
         IpAddr::V6(_) => format!("v6:[{ip}]:{port}"),
+    }
+}
+
+/// Stable id for a name-rule, e.g. `name:telemetry.example.com:443` (`:0` = any port).
+fn name_id(host: &str, port: u16) -> String {
+    format!(
+        "name:{}:{port}",
+        host.trim_end_matches('.').to_ascii_lowercase()
+    )
+}
+
+/// Does a DNS name match a name-rule pattern? Exact, or a `*.suffix` wildcard that also matches the
+/// apex (so `*.example.com` blocks `example.com` and `a.example.com`). Both sides normalised.
+fn host_matches(pattern: &str, name: &str) -> bool {
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    let pattern = pattern.trim_end_matches('.').to_ascii_lowercase();
+    match pattern.strip_prefix("*.") {
+        Some(suffix) => name == suffix || name.ends_with(&format!(".{suffix}")),
+        None => name == pattern,
     }
 }
 
@@ -478,7 +519,8 @@ fn safelisted(ip: IpAddr) -> Option<&'static str> {
 struct RuleState {
     blocklist: BpfHashMap<MapData, u64, u8>,
     blocklist6: BpfHashMap<MapData, Key6Pod, u8>,
-    items: BTreeMap<String, StoredRule>, // id -> rule (sorted ⇒ stable list order)
+    items: BTreeMap<String, StoredRule>, // IP rules: id -> rule (sorted ⇒ stable list order)
+    names: BTreeMap<String, NameRule>,   // #E4.1 name rules: id -> pattern + derived IPs
     path: PathBuf,
 }
 
@@ -493,6 +535,7 @@ impl RuleState {
             blocklist,
             blocklist6,
             items: BTreeMap::new(),
+            names: BTreeMap::new(),
             path,
         };
         st.load_from_file();
@@ -519,30 +562,49 @@ impl RuleState {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
         for r in loaded {
-            if let Ok(ip) = r.ip.parse::<IpAddr>() {
-                self.insert_raw(ip, r.port);
-            } else {
-                eprintln!("[sluice] WARN: skipping bad rule ip {:?}", r.ip);
+            if let Some(host) = r.host {
+                // #E4.1 name-rule: no IPs in the map yet — the DNS snoop fills them in as the host
+                // resolves (and set_name seeds from the cache on creation).
+                self.names.insert(
+                    name_id(&host, r.port),
+                    NameRule {
+                        host,
+                        port: r.port,
+                        derived: Default::default(),
+                    },
+                );
+            } else if let Some(ip_str) = r.ip.as_deref() {
+                match ip_str.parse::<IpAddr>() {
+                    Ok(ip) => self.insert_raw(ip, r.port),
+                    Err(_) => eprintln!("[sluice] WARN: skipping bad rule ip {ip_str:?}"),
+                }
             }
         }
         eprintln!(
-            "[sluice] {} rule(s) loaded from {}",
+            "[sluice] {} IP rule(s) + {} name rule(s) loaded from {}",
             self.items.len(),
+            self.names.len(),
             self.path.display()
         );
     }
 
-    /// Insert into the right map + `items` (no safelist, no save). Shared by load and set.
-    fn insert_raw(&mut self, ip: IpAddr, port: u16) {
-        let ok = match ip {
+    /// Insert just the `(ip, port)` key into the right kernel map; returns whether it took. Shared by
+    /// IP rules and name-rule derived IPs.
+    fn insert_map(&mut self, ip: IpAddr, port: u16) -> bool {
+        match ip {
             IpAddr::V4(v4) => self.blocklist.insert(map_key(v4, port), 1u8, 0).is_ok(),
             IpAddr::V6(v6) => self.blocklist6.insert(map_key6(v6, port), 1u8, 0).is_ok(),
-        };
-        if ok {
+        }
+    }
+
+    /// Insert into the right map + `items` (no safelist, no save). Shared by load and set.
+    fn insert_raw(&mut self, ip: IpAddr, port: u16) {
+        if self.insert_map(ip, port) {
             self.items.insert(
                 rule_id(&ip, port),
                 StoredRule {
-                    ip: ip.to_string(),
+                    ip: Some(ip.to_string()),
+                    host: None,
                     port,
                 },
             );
@@ -560,7 +622,13 @@ impl RuleState {
                 std::fs::set_permissions(dir, Permissions::from_mode(0o755))?;
             }
         }
-        let list: Vec<&StoredRule> = self.items.values().collect();
+        // IP rules as-is, then name-rules as `{host, port}` (derived IPs are runtime-only).
+        let mut list: Vec<StoredRule> = self.items.values().cloned().collect();
+        list.extend(self.names.values().map(|nr| StoredRule {
+            ip: None,
+            host: Some(nr.host.clone()),
+            port: nr.port,
+        }));
         let json = serde_json::to_string_pretty(&list).unwrap_or_else(|_| "[]".into());
         std::fs::write(&self.path, json)?;
         std::fs::set_permissions(&self.path, Permissions::from_mode(0o600))?;
@@ -577,39 +645,106 @@ impl RuleState {
         Ok(())
     }
 
-    /// Remove a rule by id; persist.
+    /// Remove a rule by id (IP or #E4.1 name-rule); persist.
     fn remove(&mut self, id: &str) -> Result<(), String> {
-        let Some(r) = self.items.remove(id) else {
+        if let Some(nr) = self.names.remove(id) {
+            // Drop every IP this name-rule derived into the maps.
+            for (ip, port) in nr.derived {
+                self.map_remove(ip, port);
+            }
+        } else if let Some(r) = self.items.remove(id) {
+            if let Some(ip) = r.ip.as_deref().and_then(|s| s.parse::<IpAddr>().ok()) {
+                self.map_remove(ip, r.port);
+            }
+        } else {
             return Err("no such rule".to_string());
-        };
-        if let Ok(ip) = r.ip.parse::<IpAddr>() {
-            self.map_remove(ip, r.port);
         }
         self.save().map_err(|e| format!("persist failed: {e}"))?;
         Ok(())
     }
 
+    /// Add a name-rule (#E4.1): validate, store, and seed from the current DNS cache (`seed`) so
+    /// already-known IPs for the host block immediately. The snoop keeps it current afterward.
+    fn set_name(&mut self, host: &str, port: u16, seed: &[(IpAddr, String)]) -> Result<(), String> {
+        let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        if host.is_empty() || host == "*" || host == "localhost" || host.ends_with(".localhost") {
+            return Err("refused: empty, too-broad, or localhost host".to_string());
+        }
+        self.names
+            .entry(name_id(&host, port))
+            .or_insert_with(|| NameRule {
+                host: host.clone(),
+                port,
+                derived: Default::default(),
+            });
+        self.save().map_err(|e| format!("persist failed: {e}"))?;
+        self.apply_name_matches(seed); // seed-on-create
+        Ok(())
+    }
+
+    /// Snoop hook (#E4.1): for each `(ip, name)` answer, add the IP to the maps for any name-rule the
+    /// name matches (safelisted IPs skipped), tracking it so removal cleans up. No-op with no names.
+    fn apply_name_matches(&mut self, answers: &[(IpAddr, String)]) {
+        if self.names.is_empty() {
+            return;
+        }
+        // Collect matches first — can't mutate the maps while borrowing `names`.
+        let mut adds: Vec<(String, IpAddr, u16)> = Vec::new();
+        for (ip, name) in answers {
+            if safelisted(*ip).is_some() {
+                continue;
+            }
+            for (id, nr) in &self.names {
+                if host_matches(&nr.host, name) && !nr.derived.contains(&(*ip, nr.port)) {
+                    adds.push((id.clone(), *ip, nr.port));
+                }
+            }
+        }
+        for (id, ip, port) in adds {
+            if self.insert_map(ip, port) {
+                if let Some(nr) = self.names.get_mut(&id) {
+                    nr.derived.insert((ip, port));
+                }
+                eprintln!("[sluice]   + name-rule {id} → blocked {ip}:{port}");
+            }
+        }
+    }
+
     /// Re-read the file from scratch (clear current map entries, then reload).
     fn reload(&mut self) {
         for r in std::mem::take(&mut self.items).into_values() {
-            if let Ok(ip) = r.ip.parse::<IpAddr>() {
+            if let Some(ip) = r.ip.as_deref().and_then(|s| s.parse::<IpAddr>().ok()) {
                 self.map_remove(ip, r.port);
+            }
+        }
+        for nr in std::mem::take(&mut self.names).into_values() {
+            for (ip, port) in nr.derived {
+                self.map_remove(ip, port);
             }
         }
         self.load_from_file();
     }
 
-    /// All rules as proto messages (action 1 = block; E3.1 has only block rules).
+    /// All rules as proto messages (action 1 = block). IP rules carry `dst_ip`; #E4.1 name rules
+    /// carry `dst_host` + a live `derived_ips` count of how many resolved IPs they're blocking.
     fn list(&self) -> Vec<PbRule> {
-        self.items
-            .iter()
-            .map(|(id, r)| PbRule {
-                id: id.clone(),
-                action: 1,
-                dst_ip: r.ip.clone(),
-                dst_port: r.port as u32,
-            })
-            .collect()
+        let ip_rules = self.items.iter().map(|(id, r)| PbRule {
+            id: id.clone(),
+            action: 1,
+            dst_ip: r.ip.clone().unwrap_or_default(),
+            dst_host: String::new(),
+            dst_port: r.port as u32,
+            derived_ips: 0,
+        });
+        let name_rules = self.names.iter().map(|(id, nr)| PbRule {
+            id: id.clone(),
+            action: 1,
+            dst_ip: String::new(),
+            dst_host: nr.host.clone(),
+            dst_port: nr.port as u32,
+            derived_ips: nr.derived.len() as u32,
+        });
+        ip_rules.chain(name_rules).collect()
     }
 }
 
@@ -629,6 +764,7 @@ struct EngineSvc {
     tx: broadcast::Sender<PbConnEvent>,
     rules: Arc<Mutex<RuleState>>,
     inbound: Arc<Mutex<nft::Inbound>>,
+    dns_cache: dns::DnsCache, // #E4.1: seed a new name-rule from already-resolved IPs
 }
 
 type EventStream = Pin<Box<dyn Stream<Item = Result<PbConnEvent, Status>> + Send>>;
@@ -650,6 +786,37 @@ impl SluiceEngine for EngineSvc {
 
     async fn set_rule(&self, req: Request<PbRule>) -> Result<Response<RuleAck>, Status> {
         let r = req.into_inner();
+        let port = r.dst_port as u16;
+
+        // #E4.1: dst_host set ⇒ a name-rule (block by hostname; the DNS snoop keeps its IPs current).
+        if !r.dst_host.trim().is_empty() {
+            let seed = self.dns_cache.snapshot();
+            let res = self
+                .rules
+                .lock()
+                .unwrap()
+                .set_name(&r.dst_host, port, &seed);
+            return Ok(Response::new(match res {
+                Ok(()) => {
+                    eprintln!(
+                        "[sluice]   + block name {}:{port} (via UI)",
+                        r.dst_host.trim()
+                    );
+                    RuleAck {
+                        ok: true,
+                        error: String::new(),
+                    }
+                }
+                Err(e) => {
+                    eprintln!("[sluice]   ! name-rule refused {}: {e}", r.dst_host.trim());
+                    RuleAck {
+                        ok: false,
+                        error: e,
+                    }
+                }
+            }));
+        }
+
         let ip = match r.dst_ip.parse::<IpAddr>() {
             Ok(ip) => ip,
             Err(_) => {
@@ -659,7 +826,6 @@ impl SluiceEngine for EngineSvc {
                 }))
             }
         };
-        let port = r.dst_port as u16;
         let res = self.rules.lock().unwrap().set(ip, port);
         Ok(Response::new(match res {
             Ok(()) => {
@@ -773,6 +939,7 @@ async fn serve_engine_grpc(
     tx: broadcast::Sender<PbConnEvent>,
     rules: Arc<Mutex<RuleState>>,
     inbound: Arc<Mutex<nft::Inbound>>,
+    dns_cache: dns::DnsCache,
     path: &Path,
     owner_uid: u32,
 ) -> anyhow::Result<()> {
@@ -797,7 +964,12 @@ async fn serve_engine_grpc(
 
     Server::builder()
         .concurrency_limit_per_connection(64)
-        .add_service(SluiceEngineServer::new(EngineSvc { tx, rules, inbound }))
+        .add_service(SluiceEngineServer::new(EngineSvc {
+            tx,
+            rules,
+            inbound,
+            dns_cache,
+        }))
         .serve_with_incoming(incoming)
         .await?;
     Ok(())
@@ -904,5 +1076,43 @@ fn proto_name(num: u8) -> &'static str {
         1 => "icmp",
         58 => "icmpv6",
         _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{host_matches, name_id};
+
+    #[test]
+    fn exact_host_matches_only_that_name() {
+        assert!(host_matches(
+            "telemetry.example.com",
+            "telemetry.example.com"
+        ));
+        assert!(host_matches(
+            "telemetry.example.com",
+            "Telemetry.Example.COM."
+        )); // case + trailing dot
+        assert!(!host_matches("telemetry.example.com", "other.example.com"));
+        assert!(!host_matches("example.com", "sub.example.com")); // exact ≠ subdomain
+    }
+
+    #[test]
+    fn wildcard_matches_subdomains_and_apex() {
+        assert!(host_matches("*.example.com", "a.example.com"));
+        assert!(host_matches("*.example.com", "a.b.example.com"));
+        assert!(host_matches("*.example.com", "example.com")); // apex too
+        assert!(!host_matches("*.example.com", "example.org"));
+        assert!(!host_matches("*.example.com", "notexample.com"));
+        assert!(!host_matches("*.example.com", "evilexample.com")); // must be a label boundary
+    }
+
+    #[test]
+    fn name_id_is_stable_and_normalised() {
+        assert_eq!(
+            name_id("Telemetry.Example.COM.", 443),
+            "name:telemetry.example.com:443"
+        );
+        assert_eq!(name_id("host", 0), "name:host:0");
     }
 }
