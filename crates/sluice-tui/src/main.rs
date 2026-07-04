@@ -358,7 +358,7 @@ fn ui(f: &mut Frame, app: &App) {
             )),
             Cell::from(Span::styled(
                 r.dest.clone(),
-                Style::default().fg(Color::Blue),
+                Style::default().fg(Color::LightBlue),
             )),
             Cell::from(Span::styled(
                 r.proto.clone(),
@@ -392,8 +392,8 @@ fn ui(f: &mut Frame, app: &App) {
     .header(header)
     .block(
         Block::bordered()
-            .border_style(Style::default().fg(Color::Blue))
-            .title(Span::styled(title, Style::default().fg(Color::Blue))),
+            .border_style(Style::default().fg(Color::Cyan))
+            .title(Span::styled(title, Style::default().fg(Color::Cyan).bold())),
     )
     .column_spacing(1);
     f.render_widget(table, feed_area);
