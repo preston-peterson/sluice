@@ -28,6 +28,9 @@ Sluice is two parts with a clean privilege split:
 - **UI** (`crates/sluice-ui`): an **unprivileged Tauri app** — a gRPC *client* of the engine. It
   renders the feed, writes rules (the root engine does the privileged work), and keeps local
   history. It never runs as root and makes no network calls of its own.
+- **TUI** (`crates/sluice-tui`): a **headless terminal client** for servers over SSH — the same
+  gRPC client, no desktop and no WebKit. It ships in a lean `sluice-server` package (engine + TUI +
+  CLI only). Enforcement always lives in the engine; the frontends just observe and edit rules.
 
 ## What it does
 
@@ -37,12 +40,17 @@ Sluice is two parts with a clean privilege split:
   (local-only), and **project grouping** by launching app.
 - **Act** — **two-click allow/block** with a scope × duration picker, confirmation, and a
   critical-host safelist; a firewall-rules panel; outbound rules enforced in-kernel for **IPv4 and
-  IPv6**.
+  IPv6**. **Mark apps reviewed** to quiet known-good traffic (drops the NEW badge + new-app alerts).
 - **Views** — **Apps** and **Destinations** permission panels (with real rule posture), **Usage**
   top-talkers, a **Security** event log, and **Inbound** control (observe ↔ enforce + an
-  allow-list, with per-port drill-down).
+  allow-list, with per-port drill-down) — including a one-click **public-network lockdown** that
+  drops all unsolicited inbound for untrusted wifi (hotel/café/airport), restored with one click.
 - **Integration** — system tray, desktop notifications, engine-status indicator, a live bandwidth
-  graph, and **persisted history** (SQLite) so the feed survives restarts.
+  graph (optional GNOME top-bar indicator), and **persisted history** (SQLite) so the feed survives
+  restarts.
+- **Headless** — a **terminal UI** (`sluice-tui`) and a lean **`sluice-server` package** (engine +
+  TUI + CLI, no desktop, no WebKit) drive the same engine over SSH: live feed, block/unblock, the
+  public-network toggle, filter, and a `--plain` pipe mode.
 - **Safe by default** — the default posture is monitor (never holds traffic); the engine is
   default-allow + denylist, so there's no lockout risk. Recovery is always
   `sudo systemctl stop sluice-engine`.
@@ -52,6 +60,7 @@ Sluice is two parts with a clean privilege split:
 | Path | What |
 |---|---|
 | `crates/sluice-ui` | The Tauri desktop app (unprivileged gRPC client) — the feed + allow/block UI. |
+| `crates/sluice-tui` | The headless terminal client (`ratatui`) — same engine, no desktop/WebKit. |
 | `crates/sluice-types` | UI-agnostic value types (feed/verdict/decision) shared by the UI. |
 | `crates/sluice-proto` | The engine↔UI gRPC contract (`sluice.proto`) + generated stubs. |
 | `engine/loader` | The root engine daemon: loads/attaches the eBPF, rule store, inbound nftables, gRPC server. |
@@ -84,6 +93,14 @@ Then launch **Sluice** from your app menu (or run `sluice-ui`). The engine runs 
 service (`sluice-engine`); the UI is per-user and unprivileged. Recovery is always
 `sudo systemctl stop sluice-engine`. To update, install a newer release `.deb` (or
 `git pull && ./install.sh`); to remove everything, `./uninstall.sh` (or `sudo apt remove sluice-firewall`).
+
+**Headless servers.** For a machine with no desktop, install the lean **`sluice-server`** package
+instead — engine + terminal UI (`sluice-tui`) + CLI (`sluice-rule`), with **no WebKit/GUI
+dependency**. Get it from the separate
+[`server-latest`](https://github.com/preston-peterson/sluice/releases/tag/server-latest) release,
+`sudo apt install ./sluice-server_*.deb`, and drive it over SSH with `sluice-tui`. The two packages
+conflict — install one *or* the other.
+
 See [`docs/INSTALL.md`](docs/INSTALL.md) for details and options.
 
 ## Development
@@ -93,6 +110,8 @@ just setup          # Rust toolchain + protoc + Tauri/WebKitGTK libs
 just check          # fmt + clippy + tests
 just engine-build   # build the eBPF object + the root loader (needs nightly + bpf-linker)
 just ui             # run the desktop app against a running engine
+just tui            # run the headless terminal client against a running engine
+just package-server # build the lean server .deb (engine + TUI + CLI, no WebKit)
 ```
 
 ## License
