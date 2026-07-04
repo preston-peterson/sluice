@@ -57,6 +57,14 @@ mkdir -p dist; cp -f "$DEB" dist/; DEB_NAME="$(basename "$DEB")"
 echo -e "  ${GREEN}✓${RESET} dist/${DEB_NAME}"
 echo -e "  ${GREEN}✓${RESET} dist/${DEB_NAME}.sha256"
 
+# 3b. Lean server .deb (engine + sluice-tui + sluice-rule, no WebKit) — reuses the just-built
+#     binaries; staged into dist/ with its own checksum.
+echo -e "${CYAN}==>${RESET} Building the lean server .deb (sluice-server)"
+bash scripts/package-server.sh
+SRV_NAME="sluice-server_${VERSION}_amd64.deb"
+[[ -f "dist/${SRV_NAME}" ]] || { echo "server .deb not produced" >&2; exit 1; }
+echo -e "  ${GREEN}✓${RESET} dist/${SRV_NAME}"
+
 # 4. Create/refresh a DRAFT release with the .deb + .sha256 (UNSIGNED). Never published here — a
 #    release goes live only when sign-release.sh signs the local build and flips the draft.
 if [[ $NO_GH -eq 0 ]]; then
@@ -69,9 +77,13 @@ if [[ $NO_GH -eq 0 ]]; then
       echo "refusing to modify the PUBLISHED release ${TAG} — bump the version first (VERSION=${VERSION})." >&2
       exit 1
     fi
-    gh release upload "$TAG" "dist/${DEB_NAME}" "dist/${DEB_NAME}.sha256" --clobber
+    gh release upload "$TAG" \
+      "dist/${DEB_NAME}" "dist/${DEB_NAME}.sha256" \
+      "dist/${SRV_NAME}" "dist/${SRV_NAME}.sha256" --clobber
   else
-    gh release create "$TAG" "dist/${DEB_NAME}" "dist/${DEB_NAME}.sha256" \
+    gh release create "$TAG" \
+      "dist/${DEB_NAME}" "dist/${DEB_NAME}.sha256" \
+      "dist/${SRV_NAME}" "dist/${SRV_NAME}.sha256" \
       --draft --title "Sluice ${VERSION}" \
       --notes "See CHANGELOG.md. DRAFT until signed + published locally (scripts/sign-release.sh)."
   fi

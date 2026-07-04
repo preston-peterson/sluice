@@ -971,25 +971,31 @@ fn check_for_update() -> UpdateInfo {
 /// Pick the `.deb` asset (name + URL) and its `.sha256` sibling URL from a release JSON.
 fn select_deb_assets(v: &serde_json::Value) -> Option<(String, String, String)> {
     let assets = v.get("assets")?.as_array()?;
-    let mut deb: Option<(String, String)> = None;
-    let mut sha: Option<String> = None;
-    for a in assets {
-        let name = a.get("name").and_then(|n| n.as_str()).unwrap_or("");
-        let url = a
-            .get("browser_download_url")
+    let url_of = |a: &serde_json::Value| {
+        a.get("browser_download_url")
             .and_then(|u| u.as_str())
-            .unwrap_or("");
-        if name.is_empty() || url.is_empty() {
-            continue;
-        }
-        if name.ends_with(".deb.sha256") {
-            sha = Some(url.to_string());
-        } else if name.ends_with(".deb") {
-            deb = Some((name.to_string(), url.to_string()));
-        }
-    }
-    let (deb_name, deb_url) = deb?;
-    Some((deb_name, deb_url, sha?))
+            .unwrap_or("")
+            .to_string()
+    };
+    let name_of = |a: &serde_json::Value| {
+        a.get("name")
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    // Pick the DESKTOP package specifically — a release may also carry the headless `sluice-server`
+    // .deb, which conflicts with it; the in-app updater must never grab that one.
+    let (deb_name, deb_url) = assets.iter().find_map(|a| {
+        let (n, u) = (name_of(a), url_of(a));
+        (n.starts_with("Sluice-Firewall") && n.ends_with(".deb") && !u.is_empty()).then_some((n, u))
+    })?;
+    // …and the checksum paired to THAT .deb, not just any `.deb.sha256`.
+    let want = format!("{deb_name}.sha256");
+    let sha = assets.iter().find_map(|a| {
+        let (n, u) = (name_of(a), url_of(a));
+        (n == want && !u.is_empty()).then_some(u)
+    })?;
+    Some((deb_name, deb_url, sha))
 }
 
 /// Find the detached minisign signature asset (`<deb>.minisig`) URL in a release JSON.
@@ -2311,6 +2317,23 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updater_picks_desktop_deb_not_server() {
+        // A release may carry BOTH the desktop package and the headless sluice-server .deb (which
+        // conflicts with it). The updater must pick Sluice-Firewall and ITS matching checksum, even
+        // when the server assets are listed first.
+        let j = serde_json::json!({"assets": [
+            {"name": "sluice-server_0.1.19_amd64.deb", "browser_download_url": "http://x/srv.deb"},
+            {"name": "sluice-server_0.1.19_amd64.deb.sha256", "browser_download_url": "http://x/srv.sha"},
+            {"name": "Sluice-Firewall_0.1.19_amd64.deb", "browser_download_url": "http://x/fw.deb"},
+            {"name": "Sluice-Firewall_0.1.19_amd64.deb.sha256", "browser_download_url": "http://x/fw.sha"},
+        ]});
+        let (name, url, sha) = select_deb_assets(&j).expect("desktop deb selected");
+        assert_eq!(name, "Sluice-Firewall_0.1.19_amd64.deb");
+        assert_eq!(url, "http://x/fw.deb");
+        assert_eq!(sha, "http://x/fw.sha");
+    }
 
     #[test]
     fn protected_hosts_can_never_be_blocked() {

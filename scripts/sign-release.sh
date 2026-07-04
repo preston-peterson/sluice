@@ -24,23 +24,32 @@ command -v minisign >/dev/null 2>&1 || die "minisign is required (sudo apt insta
 command -v gh >/dev/null 2>&1       || die "gh (GitHub CLI) is required."
 [[ -f "$SIGN_KEY" ]]                || die "signing key not found: $SIGN_KEY (set SLUICE_MINISIGN_KEY)."
 
-DEB="$(ls dist/*_"${VER}"_amd64.deb 2>/dev/null | head -1 || true)"
-[[ -n "$DEB" ]] || die "no local build dist/*_${VER}_amd64.deb — build it first: just release"
-NAME="$(basename "$DEB")"
+# Every local .deb for this version — the desktop package AND (if present) the lean server package.
+mapfile -t DEBS < <(ls dist/*_"${VER}"_amd64.deb 2>/dev/null || true)
+[[ ${#DEBS[@]} -gt 0 ]] || die "no local build dist/*_${VER}_amd64.deb — build it first: just release"
 gh release view "$TAG" >/dev/null 2>&1 || die "no release $TAG — build the draft first: just release"
 
-step "Verifying the local build's checksum"
-( cd dist && sha256sum -c "${NAME}.sha256" )
+echo -e "${CYAN}Signing ${#DEBS[@]} package(s):${RESET} $(printf '%s ' "${DEBS[@]#dist/}")"
+[[ ${#DEBS[@]} -gt 1 ]] && echo "  (you'll be prompted for the passphrase once per package)"
 
-step "Signing ${NAME} (you'll be prompted for the key passphrase)"
-minisign -Sm "$DEB" -s "$SIGN_KEY" -t "Sluice ${VER}"
-[[ -f "${DEB}.minisig" ]] || die "signing failed: no .minisig produced."
+UPLOADS=()
+for DEB in "${DEBS[@]}"; do
+  NAME="$(basename "$DEB")"
+  step "Verifying ${NAME}'s checksum"
+  ( cd dist && sha256sum -c "${NAME}.sha256" )
 
-step "Verifying the signature against the committed public key"
-minisign -Vm "$DEB" -p "$PUB" || die "signature did not verify against $PUB — refusing to publish."
+  step "Signing ${NAME} (enter the key passphrase)"
+  minisign -Sm "$DEB" -s "$SIGN_KEY" -t "Sluice ${VER}"
+  [[ -f "${DEB}.minisig" ]] || die "signing failed: no .minisig for ${NAME}."
 
-step "Uploading the signed local build + publishing ${TAG}"
-gh release upload "$TAG" "$DEB" "dist/${NAME}.sha256" "${DEB}.minisig" --clobber
+  step "Verifying ${NAME}'s signature against the committed public key"
+  minisign -Vm "$DEB" -p "$PUB" || die "signature did not verify against $PUB — refusing to publish."
+
+  UPLOADS+=("$DEB" "dist/${NAME}.sha256" "${DEB}.minisig")
+done
+
+step "Uploading the signed local build(s) + publishing ${TAG}"
+gh release upload "$TAG" "${UPLOADS[@]}" --clobber
 gh release edit "$TAG" --draft=false --latest
 
 echo -e "\n${GREEN}Published ${TAG} (signed, built locally).${RESET} The in-app updater will now offer it."
