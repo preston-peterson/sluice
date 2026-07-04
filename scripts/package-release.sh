@@ -77,16 +77,16 @@ if [[ $NO_GH -eq 0 ]]; then
       echo "refusing to modify the PUBLISHED release ${TAG} — bump the version first (VERSION=${VERSION})." >&2
       exit 1
     fi
-    gh release upload "$TAG" \
-      "dist/${DEB_NAME}" "dist/${DEB_NAME}.sha256" \
-      "dist/${SRV_NAME}" "dist/${SRV_NAME}.sha256" --clobber
+    gh release upload "$TAG" "dist/${DEB_NAME}" "dist/${DEB_NAME}.sha256" --clobber
   else
-    gh release create "$TAG" \
-      "dist/${DEB_NAME}" "dist/${DEB_NAME}.sha256" \
-      "dist/${SRV_NAME}" "dist/${SRV_NAME}.sha256" \
+    gh release create "$TAG" "dist/${DEB_NAME}" "dist/${DEB_NAME}.sha256" \
       --draft --title "Sluice ${VERSION}" \
       --notes "See CHANGELOG.md. DRAFT until signed + published locally (scripts/sign-release.sh)."
   fi
+  # NOTE: the desktop version release carries ONLY the desktop .deb. The lean server package is built
+  # (dist/${SRV_NAME}) but published to the separate 'server-latest' prerelease by sign-release.sh —
+  # NEVER as a sibling asset here, or an old in-app updater reading /releases/latest could grab it and
+  # install the (conflicting) server package over the desktop app.
   echo -e "  ${GREEN}✓${RESET} draft ${TAG} ready"
   echo -e "\nNext (the one interactive step): ${CYAN}just sign-release ${VERSION}${RESET}"
 else
