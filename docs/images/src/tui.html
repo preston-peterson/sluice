@@ -7,9 +7,15 @@
     font-family:"JetBrains Mono","DejaVu Sans Mono",Menlo,Consolas,monospace;font-size:13px}
   .term{background:var(--bg);border:1px solid #1b2129;border-radius:11px;overflow:hidden;
     box-shadow:0 24px 60px rgba(0,0,0,.55)}
-  .titlebar{display:flex;align-items:center;gap:8px;padding:9px 13px;background:#11161d;border-bottom:1px solid #1b2129}
-  .dot{width:11px;height:11px;border-radius:50%}.dot.r{background:#ff5f56}.dot.y{background:#ffbd2e}.dot.g{background:#27c93f}
-  .titlebar .who{margin-left:10px;color:var(--dim);font-size:12px}
+  /* GNOME/Yaru terminal header bar (Ubuntu) — not macOS traffic-lights. */
+  .titlebar{position:relative;display:flex;align-items:center;justify-content:flex-end;
+    padding:6px 9px;background:#303030;border-bottom:1px solid #242424}
+  .wtitle{position:absolute;left:0;right:0;text-align:center;color:#dcdcdc;font-size:13px;
+    font-family:"Ubuntu","Cantarell","DejaVu Sans","Noto Sans",sans-serif}
+  .wbtns{display:flex;gap:8px;z-index:1}
+  .wbtn{width:24px;height:24px;border-radius:50%;background:#3c3c3c;color:#d0d0d0;
+    display:flex;align-items:center;justify-content:center;font-size:12px;line-height:1;
+    font-family:"DejaVu Sans","Noto Sans",sans-serif}
   .screen{padding:12px 14px 10px;line-height:1.55;color:var(--fg)}
   .status{display:flex;flex-wrap:wrap;gap:0 10px;padding-bottom:9px;border-bottom:1px solid var(--border);margin-bottom:8px}
   .status .brand{color:#e6edf3;font-weight:600}.en{color:var(--amber);font-weight:600}
@@ -31,8 +37,10 @@
   .keys b{color:#adbac7;font-weight:600}.paused{color:var(--amber)}
 </style></head><body>
   <div class="term">
-    <div class="titlebar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-      <span class="who">root@web-01: ~ — sluice-tui</span></div>
+    <div class="titlebar">
+      <span class="wtitle">root@web-01: ~</span>
+      <span class="wbtns"><span class="wbtn">‒</span><span class="wbtn">□</span><span class="wbtn">✕</span></span>
+    </div>
     <div class="screen">
       <div class="status">
         <span class="brand">◎ Sluice</span><span class="pipe">│</span>
