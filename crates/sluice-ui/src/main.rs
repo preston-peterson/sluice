@@ -983,11 +983,12 @@ fn select_deb_assets(v: &serde_json::Value) -> Option<(String, String, String)> 
             .unwrap_or("")
             .to_string()
     };
-    // Pick the DESKTOP package specifically — a release may also carry the headless `sluice-server`
-    // .deb, which conflicts with it; the in-app updater must never grab that one.
+    // Pick the DESKTOP package — any `.deb` that ISN'T the headless `sluice-server` one (which
+    // conflicts with the desktop app; the in-app updater must never install it over itself). Using
+    // exclusion keeps this correct across desktop-package renames.
     let (deb_name, deb_url) = assets.iter().find_map(|a| {
         let (n, u) = (name_of(a), url_of(a));
-        (n.starts_with("Sluice-Firewall") && n.ends_with(".deb") && !u.is_empty()).then_some((n, u))
+        (n.ends_with(".deb") && !n.starts_with("sluice-server") && !u.is_empty()).then_some((n, u))
     })?;
     // …and the checksum paired to THAT .deb, not just any `.deb.sha256`.
     let want = format!("{deb_name}.sha256");
