@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.19] — 2026-07-04
+
 ### Added
 
 - **Headless TUI (`sluice-tui`)** for servers and SSH — a terminal frontend that talks to the same
@@ -317,7 +321,8 @@ traffic by default.
 - **Local data at rest.** History and configuration are stored with `0600`
   permissions in a `0700` directory.
 
-[Unreleased]: https://github.com/preston-peterson/sluice/compare/v0.1.18...HEAD
+[Unreleased]: https://github.com/preston-peterson/sluice/compare/v0.1.19...HEAD
+[0.1.19]: https://github.com/preston-peterson/sluice/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/preston-peterson/sluice/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/preston-peterson/sluice/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/preston-peterson/sluice/compare/v0.1.15...v0.1.16
