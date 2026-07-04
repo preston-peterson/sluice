@@ -7,6 +7,13 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # rusqlite >= 0.40 pulls libsqlite3-sys 0.38+, whose build script uses the unstable
+      # `cfg_select` feature — it won't compile on our pinned Rust 1.89 (pinned for Tauri's dep
+      # tree). It's local, bundled SQLite with no network/security exposure (SEC-007), so we stay on
+      # 0.32 with no downside. REMOVE this ignore when the Tauri-driven toolchain pin lifts, then take
+      # the latest rusqlite. (No security advisory affects the pinned version as of 2026-07.)
+      - dependency-name: "rusqlite"
   - package-ecosystem: cargo
     directory: "/engine/loader"
     schedule:
