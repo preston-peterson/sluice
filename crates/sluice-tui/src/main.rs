@@ -162,6 +162,39 @@ impl App {
         }
     }
 
+    /// Apply one incoming message to the state (no drawing).
+    fn handle(&mut self, msg: Msg, page: usize) {
+        match msg {
+            Msg::Event(ev) => self.push(&ev),
+            Msg::Connected(b) => {
+                self.connected = b;
+                if b {
+                    // Engine came up (or came back) — refresh the control-plane views.
+                    self.send(Cmd::RefreshRules);
+                    self.send(Cmd::RefreshInbound);
+                }
+            }
+            Msg::Input(k) => self.key(k, page),
+            Msg::Tick => self.tick(),
+            Msg::Rules(rules) => {
+                if self.rule_sel >= rules.len() {
+                    self.rule_sel = rules.len().saturating_sub(1);
+                }
+                self.rules = rules;
+            }
+            Msg::Inbound {
+                enforce,
+                public,
+                allow,
+            } => {
+                self.enforce = enforce;
+                self.public = public;
+                self.allow_n = allow;
+            }
+            Msg::Action { ok, text } => self.set_toast(text, ok),
+        }
+    }
+
     fn push(&mut self, ev: &ConnEvent) {
         if ev.verdict == 1 {
             self.blocked += 1;
@@ -976,34 +1009,12 @@ async fn main() -> Result<()> {
     app.send(Cmd::RefreshInbound);
     terminal.draw(|f| ui(f, &app))?;
     while let Some(msg) = rx.recv().await {
-        match msg {
-            Msg::Event(ev) => app.push(&ev),
-            Msg::Connected(b) => {
-                app.connected = b;
-                if b {
-                    // Engine came up (or came back) — refresh the control-plane views.
-                    app.send(Cmd::RefreshRules);
-                    app.send(Cmd::RefreshInbound);
-                }
-            }
-            Msg::Input(k) => app.key(k, page),
-            Msg::Tick => app.tick(),
-            Msg::Rules(rules) => {
-                if app.rule_sel >= rules.len() {
-                    app.rule_sel = rules.len().saturating_sub(1);
-                }
-                app.rules = rules;
-            }
-            Msg::Inbound {
-                enforce,
-                public,
-                allow,
-            } => {
-                app.enforce = enforce;
-                app.public = public;
-                app.allow_n = allow;
-            }
-            Msg::Action { ok, text } => app.set_toast(text, ok),
+        app.handle(msg, page);
+        // Drain any other pending messages before redrawing. On a busy feed this coalesces a burst
+        // of events — and any control result (a toast / posture change) — into ONE redraw, so
+        // actions stay snappy instead of queuing behind a backlog of feed rows.
+        while let Ok(msg) = rx.try_recv() {
+            app.handle(msg, page);
         }
         if app.quit {
             break;
