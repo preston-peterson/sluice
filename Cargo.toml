@@ -4,6 +4,7 @@ members = [
     "crates/sluice-types",
     "crates/sluice-ui",
     "crates/sluice-proto",
+    "crates/sluice-tui",
 ]
 
 # Pinned shared dependencies. Members reference these with `workspace = true` so the whole

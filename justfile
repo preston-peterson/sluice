@@ -30,6 +30,11 @@ fmt:
 ui:
     cargo run -p sluice-ui
 
+# Run the headless terminal frontend against a running engine (servers/SSH; no GUI libs needed).
+# Pass --plain for a pipe-friendly line stream: `just tui --plain | grep -i block`.
+tui *ARGS:
+    cargo run -p sluice-tui -- {{ARGS}}
+
 # Build the Sluice engine: the eBPF object (nightly) + the host loader.
 engine-build:
     cd engine/ebpf && cargo build --release
