@@ -2,10 +2,12 @@
 //!
 //! It is a *second* gRPC client of the same root engine, dialing the same hardened Unix socket the
 //! desktop app uses (`SO_PEERCRED`-gated to the owner uid or root). No Tauri, no WebKit — a small
-//! static binary you run over SSH. Read-only by design here; it changes nothing.
+//! static binary you run over SSH.
 //!
-//! **Phase 1 (this):** the live connection feed. Rules editing and the inbound/public toggle land in
-//! phase 2. Run it against a running engine: `sluice-tui` (as the owner uid, or `sudo` on a server).
+//! Two panes (`Tab` to switch): the live **Feed** (block a selected connection with `b`, or the
+//! whole host with `B`) and the **Rules** list (`u` removes the selected block, confirmed). `p`
+//! toggles public-network lockdown. All enforcement stays in the engine; this is just its client.
+//! `--plain` (or a non-TTY stdout) prints the feed as lines instead of the full-screen UI.
 
 use std::collections::VecDeque;
 use std::io::{self, Stdout};
@@ -20,11 +22,17 @@ use ratatui::{
         terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
     },
     prelude::*,
-    widgets::{Block, Cell, Paragraph, Row as TableRow, Table},
+    widgets::{Block, Cell, Clear, Paragraph, Row as TableRow, Table},
 };
 use tokio::sync::mpsc;
 
-use sluice_proto::{sluice_engine_client::SluiceEngineClient, ConnEvent, WatchRequest};
+use sluice_proto::{
+    sluice_engine_client::SluiceEngineClient, ConnEvent, InboundPolicy, InboundQuery, ListRequest,
+    Rule, RuleId, WatchRequest,
+};
+
+/// The engine gRPC client, over the UDS transport.
+type Client = SluiceEngineClient<tonic::transport::Channel>;
 
 /// Default engine socket; overridable with `SLUICE_ENGINE_UDS` (matches the desktop app).
 const DEFAULT_UDS: &str = "/run/sluice/engine.sock";
@@ -37,9 +45,42 @@ struct FeedRow {
     time: String,
     inbound: bool,
     process: String,
-    dest: String,
+    dest: String,   // host:port for display
+    dst_ip: String, // raw IP — what a block rule keys on
+    dst_port: u32,
     proto: String,
     block: bool,
+}
+
+/// One engine block rule, for the Rules pane.
+#[derive(Clone)]
+struct RuleRow {
+    id: String,
+    dst_ip: String,
+    dst_port: u32,
+}
+
+/// Which pane has the keyboard.
+#[derive(PartialEq, Clone, Copy)]
+enum Pane {
+    Feed,
+    Rules,
+}
+
+/// A mutating request sent to the control task (its own gRPC client).
+#[derive(Clone)]
+enum Cmd {
+    RefreshRules,
+    RefreshInbound,
+    Block { ip: String, port: u32 },
+    Unblock { id: String },
+    SetPublic(bool),
+}
+
+/// A confirmation the user must accept before a *relaxing* action runs (SEC-005).
+struct Confirm {
+    prompt: String,
+    cmd: Cmd,
 }
 
 /// Everything that drives a redraw arrives on one channel.
@@ -48,28 +89,76 @@ enum Msg {
     Connected(bool),
     Input(KeyEvent),
     Tick,
+    Rules(Vec<RuleRow>),
+    Inbound {
+        enforce: bool,
+        public: bool,
+        allow: usize,
+    },
+    Action {
+        ok: bool,
+        text: String,
+    },
 }
 
 struct App {
     rows: VecDeque<FeedRow>,
-    follow: bool,  // stick to the newest row
-    offset: usize, // rows scrolled up from the bottom (only meaningful when !follow)
+    follow: bool,    // feed selection sticks to the newest row
+    feed_sel: usize, // absolute index into rows
+    rules: Vec<RuleRow>,
+    rule_sel: usize,
+    focus: Pane,
     allowed: u64,
     blocked: u64,
     connected: bool,
+    enforce: bool,
+    public: bool,
+    allow_n: usize,
+    toast: Option<(String, bool)>, // (text, ok); cleared after a few ticks
+    toast_ticks: u8,
+    confirm: Option<Confirm>,
+    cmd_tx: mpsc::UnboundedSender<Cmd>,
     quit: bool,
 }
 
 impl App {
-    fn new() -> Self {
+    fn new(cmd_tx: mpsc::UnboundedSender<Cmd>) -> Self {
         Self {
             rows: VecDeque::with_capacity(CAP),
             follow: true,
-            offset: 0,
+            feed_sel: 0,
+            rules: Vec::new(),
+            rule_sel: 0,
+            focus: Pane::Feed,
             allowed: 0,
             blocked: 0,
             connected: false,
+            enforce: false,
+            public: false,
+            allow_n: 0,
+            toast: None,
+            toast_ticks: 0,
+            confirm: None,
+            cmd_tx,
             quit: false,
+        }
+    }
+
+    fn send(&self, cmd: Cmd) {
+        let _ = self.cmd_tx.send(cmd);
+    }
+
+    fn set_toast(&mut self, text: String, ok: bool) {
+        self.toast = Some((text, ok));
+        self.toast_ticks = 6; // ~3s at the 500ms tick
+    }
+
+    fn tick(&mut self) {
+        if self.toast_ticks > 0 {
+            self.toast_ticks -= 1;
+            if self.toast_ticks == 0 {
+                self.toast = None;
+            }
         }
     }
 
@@ -84,58 +173,162 @@ impl App {
             inbound: ev.inbound,
             process: proc_name(ev),
             dest: dest_str(ev),
+            dst_ip: ev.dst_ip.clone(),
+            dst_port: ev.dst_port,
             proto: proto_name(ev),
             block: ev.verdict == 1,
         });
         while self.rows.len() > CAP {
             self.rows.pop_front();
+            self.feed_sel = self.feed_sel.saturating_sub(1);
         }
         if self.follow {
-            self.offset = 0;
+            self.feed_sel = self.rows.len().saturating_sub(1);
         }
     }
 
-    fn max_offset(&self, visible: usize) -> usize {
-        self.rows.len().saturating_sub(visible)
+    fn nav(&mut self, delta: isize) {
+        match self.focus {
+            Pane::Feed => {
+                let n = self.rows.len();
+                if n == 0 {
+                    return;
+                }
+                let next = (self.feed_sel.min(n - 1) as isize + delta).clamp(0, n as isize - 1);
+                self.feed_sel = next as usize;
+                self.follow = self.feed_sel == n - 1;
+            }
+            Pane::Rules => {
+                let n = self.rules.len();
+                if n == 0 {
+                    return;
+                }
+                let next = (self.rule_sel.min(n - 1) as isize + delta).clamp(0, n as isize - 1);
+                self.rule_sel = next as usize;
+            }
+        }
+    }
+
+    fn jump(&mut self, top: bool) {
+        match self.focus {
+            Pane::Feed => {
+                if top {
+                    self.feed_sel = 0;
+                    self.follow = false;
+                } else {
+                    self.feed_sel = self.rows.len().saturating_sub(1);
+                    self.follow = true;
+                }
+            }
+            Pane::Rules => {
+                self.rule_sel = if top {
+                    0
+                } else {
+                    self.rules.len().saturating_sub(1)
+                };
+            }
+        }
+    }
+
+    /// `b` = block this connection (ip:port); `B` = block the whole host (ip, any port). Both are
+    /// tightening, so they apply immediately.
+    fn block_selected(&mut self, whole_host: bool) {
+        if self.focus != Pane::Feed {
+            self.set_toast("press Tab to focus the Feed, then block".into(), false);
+            return;
+        }
+        let Some(row) = self.rows.get(self.feed_sel) else {
+            return;
+        };
+        if row.dst_ip.is_empty() {
+            self.set_toast("no IP on this row to block".into(), false);
+            return;
+        }
+        let port = if whole_host { 0 } else { row.dst_port };
+        self.send(Cmd::Block {
+            ip: row.dst_ip.clone(),
+            port,
+        });
+    }
+
+    /// `u` = remove the selected rule (a relaxation → confirm, SEC-005).
+    fn unblock_selected(&mut self) {
+        if self.focus != Pane::Rules {
+            self.set_toast("press Tab to focus Rules, then remove".into(), false);
+            return;
+        }
+        let Some(r) = self.rules.get(self.rule_sel) else {
+            return;
+        };
+        let label = if r.dst_port == 0 {
+            format!("{} (any port)", r.dst_ip)
+        } else {
+            format!("{}:{}", r.dst_ip, r.dst_port)
+        };
+        self.confirm = Some(Confirm {
+            prompt: format!("Remove block on {label}?"),
+            cmd: Cmd::Unblock { id: r.id.clone() },
+        });
+    }
+
+    /// `p` = toggle public-network lockdown. On is a tightening (immediate); off is a relaxation.
+    fn toggle_public(&mut self) {
+        if !self.public {
+            self.send(Cmd::SetPublic(true));
+        } else {
+            self.confirm = Some(Confirm {
+                prompt: format!(
+                    "Leave public-network lockdown? {} allow-rule(s) return.",
+                    self.allow_n
+                ),
+                cmd: Cmd::SetPublic(false),
+            });
+        }
     }
 
     fn key(&mut self, k: KeyEvent, page: usize) {
+        // A pending confirmation captures all input until answered.
+        if self.confirm.is_some() {
+            match k.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                    if let Some(cf) = self.confirm.take() {
+                        self.send(cf.cmd);
+                    }
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => self.confirm = None,
+                _ => {}
+            }
+            return;
+        }
         match k.code {
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.focus = if self.focus == Pane::Feed {
+                    Pane::Rules
+                } else {
+                    Pane::Feed
+                };
+            }
             KeyCode::Char(' ') => {
                 self.follow = !self.follow;
                 if self.follow {
-                    self.offset = 0;
+                    self.feed_sel = self.rows.len().saturating_sub(1);
                 }
             }
-            KeyCode::Up => {
-                self.follow = false;
-                self.offset += 1;
-            }
-            KeyCode::Down => {
-                self.offset = self.offset.saturating_sub(1);
-                if self.offset == 0 {
-                    self.follow = true;
-                }
-            }
-            KeyCode::PageUp => {
-                self.follow = false;
-                self.offset += page;
-            }
-            KeyCode::PageDown => {
-                self.offset = self.offset.saturating_sub(page);
-                if self.offset == 0 {
-                    self.follow = true;
-                }
-            }
-            KeyCode::Home | KeyCode::Char('g') => {
-                self.follow = false;
-                self.offset = usize::MAX; // clamped against max_offset at draw time
-            }
-            KeyCode::End | KeyCode::Char('G') => {
-                self.follow = true;
-                self.offset = 0;
+            KeyCode::Up => self.nav(-1),
+            KeyCode::Down => self.nav(1),
+            KeyCode::PageUp => self.nav(-(page as isize)),
+            KeyCode::PageDown => self.nav(page as isize),
+            KeyCode::Home | KeyCode::Char('g') => self.jump(true),
+            KeyCode::End | KeyCode::Char('G') => self.jump(false),
+            KeyCode::Char('b') => self.block_selected(false),
+            KeyCode::Char('B') => self.block_selected(true),
+            KeyCode::Char('u') => self.unblock_selected(),
+            KeyCode::Char('p') => self.toggle_public(),
+            KeyCode::Char('r') => {
+                self.send(Cmd::RefreshRules);
+                self.send(Cmd::RefreshInbound);
             }
             _ => {}
         }
@@ -211,8 +404,151 @@ async fn run_plain(uds: &str) -> Result<()> {
     Ok(())
 }
 
+fn to_rule_rows(rules: Vec<Rule>) -> Vec<RuleRow> {
+    rules
+        .into_iter()
+        .map(|r| RuleRow {
+            id: r.id,
+            dst_ip: r.dst_ip,
+            dst_port: r.dst_port,
+        })
+        .collect()
+}
+
+/// The control channel: a second gRPC client that runs mutating/refresh commands (SetRule,
+/// RemoveRule, SetInboundPolicy) and reports results + refreshed state back to the UI.
+async fn control_task(
+    uds: String,
+    mut cmd_rx: mpsc::UnboundedReceiver<Cmd>,
+    tx: mpsc::Sender<Msg>,
+) {
+    let mut client: Option<Client> = None;
+    while let Some(cmd) = cmd_rx.recv().await {
+        if client.is_none() {
+            match engine_connect(&uds).await {
+                Ok(c) => client = Some(c),
+                Err(e) => {
+                    let _ = tx
+                        .send(Msg::Action {
+                            ok: false,
+                            text: format!("engine unreachable: {e}"),
+                        })
+                        .await;
+                    continue;
+                }
+            }
+        }
+        let c = client.as_mut().unwrap();
+        if let Err(e) = run_cmd(c, cmd, &tx).await {
+            let _ = tx
+                .send(Msg::Action {
+                    ok: false,
+                    text: format!("{e:#}"),
+                })
+                .await;
+            client = None; // drop the connection so the next command reconnects
+        }
+    }
+}
+
+async fn run_cmd(c: &mut Client, cmd: Cmd, tx: &mpsc::Sender<Msg>) -> Result<()> {
+    match cmd {
+        Cmd::RefreshRules => {
+            let list = c.list_rules(ListRequest {}).await?.into_inner();
+            tx.send(Msg::Rules(to_rule_rows(list.rules))).await.ok();
+        }
+        Cmd::RefreshInbound => {
+            let p = c.get_inbound_policy(InboundQuery {}).await?.into_inner();
+            tx.send(Msg::Inbound {
+                enforce: p.enforce,
+                public: p.public,
+                allow: p.allow.len(),
+            })
+            .await
+            .ok();
+        }
+        Cmd::Block { ip, port } => {
+            let ack = c
+                .set_rule(Rule {
+                    id: String::new(),
+                    action: 1,
+                    dst_ip: ip.clone(),
+                    dst_port: port,
+                })
+                .await?
+                .into_inner();
+            let label = if port == 0 {
+                format!("{ip} (any port)")
+            } else {
+                format!("{ip}:{port}")
+            };
+            tx.send(action_msg(ack.ok, format!("blocked {label}"), ack.error))
+                .await
+                .ok();
+            let list = c.list_rules(ListRequest {}).await?.into_inner();
+            tx.send(Msg::Rules(to_rule_rows(list.rules))).await.ok();
+        }
+        Cmd::Unblock { id } => {
+            let ack = c.remove_rule(RuleId { id: id.clone() }).await?.into_inner();
+            tx.send(action_msg(ack.ok, "block removed".into(), ack.error))
+                .await
+                .ok();
+            let list = c.list_rules(ListRequest {}).await?.into_inner();
+            tx.send(Msg::Rules(to_rule_rows(list.rules))).await.ok();
+        }
+        Cmd::SetPublic(on) => {
+            // Preserve enforce + the allow-list; only flip public (the engine suspends the list).
+            let cur = c.get_inbound_policy(InboundQuery {}).await?.into_inner();
+            let ack = c
+                .set_inbound_policy(InboundPolicy {
+                    enforce: cur.enforce,
+                    allow: cur.allow,
+                    public: on,
+                })
+                .await?
+                .into_inner();
+            let text = if on {
+                "public-network lockdown ON"
+            } else {
+                "public-network lockdown off"
+            };
+            tx.send(action_msg(ack.ok, text.into(), ack.error))
+                .await
+                .ok();
+            let p = c.get_inbound_policy(InboundQuery {}).await?.into_inner();
+            tx.send(Msg::Inbound {
+                enforce: p.enforce,
+                public: p.public,
+                allow: p.allow.len(),
+            })
+            .await
+            .ok();
+        }
+    }
+    Ok(())
+}
+
+/// Turn an ack into an Action message: the success text, or the engine's refusal reason.
+fn action_msg(ok: bool, ok_text: String, err: String) -> Msg {
+    if ok {
+        Msg::Action {
+            ok: true,
+            text: ok_text,
+        }
+    } else {
+        Msg::Action {
+            ok: false,
+            text: if err.is_empty() {
+                "refused".into()
+            } else {
+                err
+            },
+        }
+    }
+}
+
 /// Dial the engine's Unix socket (same connector the desktop client uses).
-async fn engine_connect(uds: &str) -> Result<SluiceEngineClient<tonic::transport::Channel>> {
+async fn engine_connect(uds: &str) -> Result<Client> {
     use tonic::transport::{Endpoint, Uri};
     let path = uds.to_string();
     let connector = tower::service_fn(move |_: Uri| {
@@ -274,39 +610,49 @@ const COL_PROC: u16 = 22;
 const COL_PROTO: u16 = 5;
 const COL_VERDICT: u16 = 9;
 
+const SEL_BG: Color = Color::Rgb(0x1d, 0x3a, 0x5f);
+
 fn ui(f: &mut Frame, app: &App) {
     let chunks = Layout::vertical([
         Constraint::Length(1), // status
-        Constraint::Min(3),    // feed
+        Constraint::Min(5),    // feed
+        Constraint::Length(7), // rules
         Constraint::Length(1), // keybar
     ])
     .split(f.area());
+    render_status(f, app, chunks[0]);
+    render_feed(f, app, chunks[1]);
+    render_rules(f, app, chunks[2]);
+    render_keybar(f, app, chunks[3]);
+    if let Some(cf) = &app.confirm {
+        render_confirm(f, cf);
+    }
+}
 
-    // ---- status line ----
-    let dot = if app.connected {
-        Span::styled("●", Style::default().fg(Color::Green))
-    } else {
-        Span::styled("●", Style::default().fg(Color::Red))
-    };
-    let state = if app.follow {
-        Span::styled("following", Style::default().fg(Color::Green))
-    } else {
-        Span::styled("scrolled", Style::default().fg(Color::Yellow))
-    };
+fn render_status(f: &mut Frame, app: &App, area: Rect) {
     let sep = || Span::styled(" │ ", Style::default().fg(Color::DarkGray));
-    let status = Line::from(vec![
+    let posture = if app.public {
+        Span::styled("🔒 PUBLIC", Style::default().fg(Color::Yellow).bold())
+    } else if app.enforce {
+        Span::styled("ENFORCING", Style::default().fg(Color::Yellow))
+    } else {
+        Span::styled("observe", Style::default().fg(Color::DarkGray))
+    };
+    let mut spans = vec![
         Span::styled("▚ Sluice", Style::default().fg(Color::White).bold()),
         sep(),
         Span::raw("engine "),
-        dot,
         Span::styled(
-            if app.connected {
-                " connected"
+            "●",
+            Style::default().fg(if app.connected {
+                Color::Green
             } else {
-                " offline"
-            },
-            Style::default().fg(Color::Gray),
+                Color::Red
+            }),
         ),
+        sep(),
+        Span::raw("inbound "),
+        posture,
         sep(),
         Span::styled(
             format!("{} allowed", app.allowed),
@@ -318,65 +664,91 @@ fn ui(f: &mut Frame, app: &App) {
             Style::default().fg(Color::Red),
         ),
         sep(),
-        state,
-        sep(),
-        Span::styled(
+    ];
+    // A recent action toast sits where the clock normally is.
+    if let Some((text, ok)) = &app.toast {
+        let c = if *ok { Color::Green } else { Color::Red };
+        let mark = if *ok { "✓ " } else { "✗ " };
+        spans.push(Span::styled(
+            format!("{mark}{text}"),
+            Style::default().fg(c).bold(),
+        ));
+    } else {
+        spans.push(Span::styled(
             Local::now().format("%H:%M:%S").to_string(),
             Style::default().fg(Color::DarkGray),
-        ),
-    ]);
-    f.render_widget(Paragraph::new(status), chunks[0]);
+        ));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
 
-    // ---- feed ----
-    let feed_area = chunks[1];
-    let visible = feed_area.height.saturating_sub(3).max(1) as usize; // borders + header
-    let total = app.rows.len();
-    let offset = app.offset.min(app.max_offset(visible));
-    let end = total.saturating_sub(offset);
-    let start = end.saturating_sub(visible);
-
-    let rows = app.rows.iter().skip(start).take(end - start).map(|r| {
-        let dir = if r.inbound {
-            Span::styled("⬇", Style::default().fg(Color::Yellow))
-        } else {
-            Span::styled("→", Style::default().fg(Color::Cyan))
-        };
-        let verdict = if r.block {
-            Span::styled("✗ block", Style::default().fg(Color::Red).bold())
-        } else {
-            Span::styled("✓ allow", Style::default().fg(Color::Green))
-        };
-        TableRow::new(vec![
-            Cell::from(Span::styled(
-                r.time.clone(),
-                Style::default().fg(Color::DarkGray),
-            )),
-            Cell::from(dir),
-            Cell::from(Span::styled(
-                r.process.clone(),
-                Style::default().fg(Color::White),
-            )),
-            Cell::from(Span::styled(
-                r.dest.clone(),
-                Style::default().fg(Color::LightBlue),
-            )),
-            Cell::from(Span::styled(
-                r.proto.clone(),
-                Style::default().fg(Color::DarkGray),
-            )),
-            Cell::from(verdict),
-        ])
-    });
-
+fn render_feed(f: &mut Frame, app: &App, area: Rect) {
+    let focused = app.focus == Pane::Feed;
+    let visible = area.height.saturating_sub(3).max(1) as usize; // borders + header
+    let n = app.rows.len();
+    let sel = app.feed_sel.min(n.saturating_sub(1));
+    let mut start = n.saturating_sub(visible);
+    if sel < start {
+        start = sel;
+    }
+    let rows: Vec<TableRow> = app
+        .rows
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible)
+        .map(|(idx, r)| {
+            let dir = if r.inbound {
+                Span::styled("⬇", Style::default().fg(Color::Yellow))
+            } else {
+                Span::styled("→", Style::default().fg(Color::Cyan))
+            };
+            let verdict = if r.block {
+                Span::styled("✗ block", Style::default().fg(Color::Red).bold())
+            } else {
+                Span::styled("✓ allow", Style::default().fg(Color::Green))
+            };
+            let row = TableRow::new(vec![
+                Cell::from(Span::styled(
+                    r.time.clone(),
+                    Style::default().fg(Color::DarkGray),
+                )),
+                Cell::from(dir),
+                Cell::from(Span::styled(
+                    r.process.clone(),
+                    Style::default().fg(Color::White),
+                )),
+                Cell::from(Span::styled(
+                    r.dest.clone(),
+                    Style::default().fg(Color::LightBlue),
+                )),
+                Cell::from(Span::styled(
+                    r.proto.clone(),
+                    Style::default().fg(Color::DarkGray),
+                )),
+                Cell::from(verdict),
+            ]);
+            if focused && idx == sel {
+                row.style(Style::default().bg(SEL_BG))
+            } else {
+                row
+            }
+        })
+        .collect();
     let header = TableRow::new(
         ["time", "dir", "process", "destination", "proto", "verdict"]
             .into_iter()
             .map(|h| Cell::from(Span::styled(h, Style::default().fg(Color::DarkGray)))),
     );
     let title = if app.follow {
-        " Feed — live  [space] pause · [↑↓] scroll "
+        " Feed — live "
     } else {
-        " Feed — PAUSED  [space] resume · [End] latest "
+        " Feed — paused "
+    };
+    let border = if focused {
+        Color::Cyan
+    } else {
+        Color::DarkGray
     };
     let table = Table::new(
         rows,
@@ -392,31 +764,146 @@ fn ui(f: &mut Frame, app: &App) {
     .header(header)
     .block(
         Block::bordered()
-            .border_style(Style::default().fg(Color::Cyan))
-            .title(Span::styled(title, Style::default().fg(Color::Cyan).bold())),
+            .border_style(Style::default().fg(border))
+            .title(Span::styled(title, Style::default().fg(border).bold())),
     )
     .column_spacing(1);
-    f.render_widget(table, feed_area);
+    f.render_widget(table, area);
+}
 
-    // ---- keybar ----
-    let mut kspans: Vec<Span> = Vec::new();
-    for (k, d) in [
-        ("q", "quit"),
-        ("space", "pause"),
-        ("↑↓", "scroll"),
-        ("End", "latest"),
-    ] {
-        kspans.push(Span::styled(k, Style::default().fg(Color::Gray).bold()));
-        kspans.push(Span::styled(
-            format!(" {d}    "),
+fn render_rules(f: &mut Frame, app: &App, area: Rect) {
+    let focused = app.focus == Pane::Rules;
+    let border = if focused {
+        Color::Cyan
+    } else {
+        Color::DarkGray
+    };
+    let visible = area.height.saturating_sub(2).max(1) as usize;
+    let lines: Vec<Line> = if app.rules.is_empty() {
+        vec![Line::from(Span::styled(
+            "  no block rules — select a Feed row and press b (or B for the whole host)",
+            Style::default().fg(Color::DarkGray).italic(),
+        ))]
+    } else {
+        let start = if app.rule_sel >= visible {
+            app.rule_sel + 1 - visible
+        } else {
+            0
+        };
+        app.rules
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(visible)
+            .map(|(i, r)| {
+                let label = if r.dst_port == 0 {
+                    format!("{} (any port)", r.dst_ip)
+                } else {
+                    format!("{}:{}", r.dst_ip, r.dst_port)
+                };
+                let line = Line::from(vec![
+                    Span::styled(" DENY ", Style::default().fg(Color::Red).bold()),
+                    Span::styled("any → ", Style::default().fg(Color::DarkGray)),
+                    Span::styled(label, Style::default().fg(Color::LightBlue)),
+                ]);
+                if focused && i == app.rule_sel {
+                    line.style(Style::default().bg(SEL_BG))
+                } else {
+                    line
+                }
+            })
+            .collect()
+    };
+    let title = format!(" Rules ({}) ", app.rules.len());
+    f.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_style(Style::default().fg(border))
+                .title(Span::styled(title, Style::default().fg(border).bold())),
+        ),
+        area,
+    );
+}
+
+fn render_keybar(f: &mut Frame, app: &App, area: Rect) {
+    let mut k: Vec<Span> = Vec::new();
+    let mut add = |key: &str, d: String| {
+        k.push(Span::styled(
+            key.to_string(),
+            Style::default().fg(Color::Gray).bold(),
+        ));
+        k.push(Span::styled(
+            format!(" {d}   "),
             Style::default().fg(Color::DarkGray),
         ));
+    };
+    add("q", "quit".into());
+    add(
+        "Tab",
+        if app.focus == Pane::Feed {
+            "→Rules".into()
+        } else {
+            "→Feed".into()
+        },
+    );
+    add("↑↓", "select".into());
+    if app.focus == Pane::Feed {
+        add("b", "block".into());
+        add("B", "block host".into());
+    } else {
+        add("u", "unblock".into());
     }
-    kspans.push(Span::styled(
-        "phase 1: read-only feed",
-        Style::default().fg(Color::DarkGray).italic(),
-    ));
-    f.render_widget(Paragraph::new(Line::from(kspans)), chunks[2]);
+    add(
+        "p",
+        if app.public {
+            "public off".into()
+        } else {
+            "public on".into()
+        },
+    );
+    add("space", "pause".into());
+    f.render_widget(Paragraph::new(Line::from(k)), area);
+}
+
+fn render_confirm(f: &mut Frame, cf: &Confirm) {
+    let w = (cf.prompt.chars().count() as u16 + 6).clamp(30, f.area().width.saturating_sub(4));
+    let area = centered_rect(w, 5, f.area());
+    f.render_widget(Clear, area);
+    let text = vec![
+        Line::from(Span::styled(
+            cf.prompt.clone(),
+            Style::default().fg(Color::White),
+        )),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("[y]", Style::default().fg(Color::Green).bold()),
+            Span::raw(" yes    "),
+            Span::styled("[n]", Style::default().fg(Color::Red).bold()),
+            Span::raw(" no"),
+        ]),
+    ];
+    f.render_widget(
+        Paragraph::new(text).alignment(Alignment::Center).block(
+            Block::bordered()
+                .border_style(Style::default().fg(Color::Yellow))
+                .title(Span::styled(
+                    " Confirm ",
+                    Style::default().fg(Color::Yellow).bold(),
+                )),
+        ),
+        area,
+    );
+}
+
+fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
+    let w = width.min(area.width);
+    let h = height.min(area.height);
+    Rect {
+        x: area.x + (area.width.saturating_sub(w)) / 2,
+        y: area.y + (area.height.saturating_sub(h)) / 2,
+        width: w,
+        height: h,
+    }
 }
 
 #[tokio::main]
@@ -443,8 +930,10 @@ async fn main() -> Result<()> {
 
     let mut terminal = setup_terminal()?;
     let (tx, mut rx) = mpsc::channel::<Msg>(1024);
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<Cmd>();
 
-    tokio::spawn(stream_task(uds, tx.clone()));
+    tokio::spawn(stream_task(uds.clone(), tx.clone()));
+    tokio::spawn(control_task(uds, cmd_rx, tx.clone()));
 
     // Blocking key reader on its own thread → the channel.
     {
@@ -480,15 +969,41 @@ async fn main() -> Result<()> {
         });
     }
 
-    let mut app = App::new();
+    let mut app = App::new(cmd_tx);
     let page = 10usize;
+    // Load the current rules + inbound posture up front.
+    app.send(Cmd::RefreshRules);
+    app.send(Cmd::RefreshInbound);
     terminal.draw(|f| ui(f, &app))?;
     while let Some(msg) = rx.recv().await {
         match msg {
             Msg::Event(ev) => app.push(&ev),
-            Msg::Connected(b) => app.connected = b,
+            Msg::Connected(b) => {
+                app.connected = b;
+                if b {
+                    // Engine came up (or came back) — refresh the control-plane views.
+                    app.send(Cmd::RefreshRules);
+                    app.send(Cmd::RefreshInbound);
+                }
+            }
             Msg::Input(k) => app.key(k, page),
-            Msg::Tick => {}
+            Msg::Tick => app.tick(),
+            Msg::Rules(rules) => {
+                if app.rule_sel >= rules.len() {
+                    app.rule_sel = rules.len().saturating_sub(1);
+                }
+                app.rules = rules;
+            }
+            Msg::Inbound {
+                enforce,
+                public,
+                allow,
+            } => {
+                app.enforce = enforce;
+                app.public = public;
+                app.allow_n = allow;
+            }
+            Msg::Action { ok, text } => app.set_toast(text, ok),
         }
         if app.quit {
             break;
