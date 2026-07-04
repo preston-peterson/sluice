@@ -104,10 +104,10 @@ service (`sluice-engine`); the UI is per-user and unprivileged. Recovery is alwa
 
 **Headless servers.** For a machine with no desktop, install the lean **`sluice-server`** package
 instead — engine + terminal UI (`sluice-tui`) + CLI (`sluice-rule`), with **no WebKit/GUI
-dependency**. Get it from the separate
-[`server-latest`](https://github.com/preston-peterson/sluice/releases/tag/server-latest) release,
-`sudo apt install ./sluice-server_*.deb`, and drive it over SSH with `sluice-tui`. The two packages
-conflict — install one *or* the other.
+dependency**. It ships as the `sluice-server_*.deb` asset on the
+[latest release](https://github.com/preston-peterson/sluice/releases/latest) (right alongside the
+desktop package): `sudo apt install ./sluice-server_*.deb`, then drive it over SSH with `sluice-tui`.
+The two packages conflict — install one *or* the other.
 
 See [`docs/INSTALL.md`](docs/INSTALL.md) for details and options.
 

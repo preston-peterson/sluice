@@ -32,8 +32,10 @@ gh release view "$TAG" >/dev/null 2>&1 || die "no release $TAG — build the dra
 echo -e "${CYAN}Signing ${#DEBS[@]} package(s):${RESET} $(printf '%s ' "${DEBS[@]#dist/}")"
 [[ ${#DEBS[@]} -gt 1 ]] && echo "  (you'll be prompted for the passphrase once per package)"
 
-DESKTOP=()
-SERVER=()
+# Sign every local .deb (desktop + headless server) and publish them ALL to the one version release.
+# The in-app updater reads /releases/latest and explicitly picks the desktop package (it skips
+# `sluice-server` — test: updater_picks_desktop_deb_not_server), so the sibling server .deb is safe.
+UPLOADS=()
 for DEB in "${DEBS[@]}"; do
   NAME="$(basename "$DEB")"
   step "Verifying ${NAME}'s checksum"
@@ -46,35 +48,11 @@ for DEB in "${DEBS[@]}"; do
   step "Verifying ${NAME}'s signature against the committed public key"
   minisign -Vm "$DEB" -p "$PUB" || die "signature did not verify against $PUB — refusing to publish."
 
-  # Route by package: the headless server package must NOT land in the desktop version release.
-  if [[ "$NAME" == sluice-server_* ]]; then
-    SERVER+=("$DEB" "dist/${NAME}.sha256" "${DEB}.minisig")
-  else
-    DESKTOP+=("$DEB" "dist/${NAME}.sha256" "${DEB}.minisig")
-  fi
+  UPLOADS+=("$DEB" "dist/${NAME}.sha256" "${DEB}.minisig")
 done
 
-# Desktop package -> the version release, published as the 'latest' — this is what the in-app updater
-# reads (GET /releases/latest). It must contain ONLY the desktop .deb.
-step "Publishing the desktop package to ${TAG} (latest)"
-gh release upload "$TAG" "${DESKTOP[@]}" --clobber
+step "Publishing the signed local build(s) to ${TAG} + flipping the draft live"
+gh release upload "$TAG" "${UPLOADS[@]}" --clobber
 gh release edit "$TAG" --draft=false --latest
 
-# Server package -> a SEPARATE 'server-latest' PRERELEASE, deliberately kept off /releases/latest so
-# the desktop updater never mistakes it for the app (GitHub excludes prereleases from 'latest').
-if [[ ${#SERVER[@]} -gt 0 ]]; then
-  step "Publishing the headless server package to the 'server-latest' prerelease"
-  if gh release view server-latest >/dev/null 2>&1; then
-    gh release upload server-latest "${SERVER[@]}" --clobber
-  else
-    gh release create server-latest "${SERVER[@]}" --prerelease \
-      --title "Sluice — headless server package (latest)" \
-      --notes "Signed lean sluice-server .deb (engine + sluice-tui + sluice-rule, no WebKit) for headless servers. Kept out of the versioned desktop releases so the desktop in-app updater never mistakes it for the app. Verify with the public key in SECURITY.md, then: sudo apt install ./sluice-server_*.deb"
-  fi
-  # Belt + suspenders: server stays a prerelease, and the desktop release stays THE latest.
-  gh release edit server-latest --prerelease
-  gh release edit "$TAG" --latest
-fi
-
-echo -e "\n${GREEN}Published ${TAG} (signed, built locally).${RESET} The in-app updater will now offer it."
-[[ ${#SERVER[@]} -gt 0 ]] && echo -e "${GREEN}Server package published to the 'server-latest' prerelease.${RESET}"
+echo -e "\n${GREEN}Published ${TAG} (signed, built locally).${RESET} Both the desktop and server packages are on the release; the in-app updater will offer the desktop one."

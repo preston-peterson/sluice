@@ -131,7 +131,7 @@ You can verify a download yourself:
 minisign -Vm Sluice-Firewall_<version>_amd64.deb -P RWSn2Bxeyd35sx6sBsoLIO4TsQYVqyMxtCo/WyGddd20bSCp6gmi3P4Q
 ```
 
-**Two packages, two release tracks.** The desktop app (`sluice-firewall`) ships in the versioned releases; the headless `sluice-server` package ships in a separate `server-latest` prerelease, deliberately kept off `/releases/latest` so the desktop in-app updater only ever resolves the desktop `.deb` (never the conflicting server package). Both are signed with the same key — verify `sluice-server_<version>_amd64.deb` exactly the same way.
+**Two packages, one release.** Each versioned release ships **both** the desktop (`sluice-firewall`) and headless (`sluice-server`) `.deb`s, signed with the same key. The in-app updater reads `/releases/latest` and explicitly selects the desktop package — it **skips any asset named `sluice-server`** (locked in by a test) — so the sibling server `.deb` can never be installed over the app. Verify `sluice-server_<version>_amd64.deb` exactly the same way.
 
 **Key rotation.** If the signing key is ever lost or compromised, a new public key will be published here and embedded in a new release. Because an older app only trusts the older key, that transition release must be installed manually (downloaded and verified against the new key) once; auto-update resumes afterward.
 

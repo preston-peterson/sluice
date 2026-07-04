@@ -142,12 +142,12 @@ contains just the enforcement engine, the terminal client (`sluice-tui`), and th
 (`sluice-rule`) — **no Tauri, no WebKit, no GUI libraries** (`Depends: nftables` only), so it doesn't
 drag a desktop stack onto a server.
 
-It's published as a **signed** asset in a *separate* release, kept out of the versioned desktop
-releases so the desktop in-app updater never mistakes it for the app:
+It ships as a **signed** `sluice-server_*.deb` asset on **every release**, right alongside the desktop
+package (the in-app updater picks the desktop one by name, so the sibling is harmless):
 
 ```bash
-# Download the .deb + its signature from the 'server-latest' release, verify, and install:
-gh release download server-latest --repo preston-peterson/sluice -p 'sluice-server_*'
+# Download the server .deb + its signature from the latest release, verify, and install:
+gh release download --repo preston-peterson/sluice -p 'sluice-server_*'   # omit a tag = latest release
 minisign -Vm sluice-server_*_amd64.deb -p sluice-release.pub   # optional: verify authenticity (SECURITY.md)
 sudo apt install ./sluice-server_*_amd64.deb
 ```
@@ -418,12 +418,13 @@ verifies its SHA-256, and installs it via a polkit password prompt (the app neve
 runs as root). When it finishes, click **Restart now** to launch the new version.
 This is opt-in and is the only feature that reaches the network. If you'd rather do
 it by hand, the two manual paths below do the same thing. (The in-app updater always
-resolves the **desktop** package from the latest release — it never picks up the
-separate `sluice-server` build.)
+resolves the **desktop** package from the latest release — it skips the sibling
+`sluice-server` asset by name.)
 
-> **Headless `sluice-server`** has no in-app updater — update it by installing a newer
-> `.deb` from the [`server-latest`](https://github.com/preston-peterson/sluice/releases/tag/server-latest)
-> release: `sudo apt install ./sluice-server_<version>_amd64.deb`.
+> **Headless `sluice-server`** has no in-app updater — update it by installing the newer
+> `sluice-server_*.deb` from the
+> [latest release](https://github.com/preston-peterson/sluice/releases/latest):
+> `sudo apt install ./sluice-server_<version>_amd64.deb`.
 
 Any update (in-app or manual) is **rollback-protected**: the package snapshots the
 current engine first, and if the new engine fails to attach within ~15s it restores
