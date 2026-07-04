@@ -9,9 +9,17 @@ if [ -d /run/systemd/system ]; then
 fi
 
 if [ "$1" = purge ]; then
-  rm -f /etc/sluice/engine.env
-  rmdir /etc/sluice 2>/dev/null || true
-  echo "sluice: purged. Kept /var/lib/sluice (your rules) — 'sudo rm -rf /var/lib/sluice' to remove."
+  # /etc/sluice + /var/lib/sluice are SHARED by the desktop (sluice-firewall) and server
+  # (sluice-server) packages. Only drop the shared config if the OTHER package isn't still
+  # installed — otherwise purging one would break the engine's owner-uid for the one you kept.
+  if dpkg-query -W -f='${Status}\n' sluice-firewall sluice-server 2>/dev/null \
+       | grep -q '^install ok installed$'; then
+    echo "sluice: purged, but kept shared config (/etc/sluice) — the other Sluice package still uses it."
+  else
+    rm -f /etc/sluice/engine.env
+    rmdir /etc/sluice 2>/dev/null || true
+    echo "sluice: purged. Kept /var/lib/sluice (your rules) — 'sudo rm -rf /var/lib/sluice' to remove."
+  fi
 fi
 
 exit 0
