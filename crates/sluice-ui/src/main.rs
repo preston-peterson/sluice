@@ -849,6 +849,41 @@ fn app_version() -> String {
     VERSION.trim().to_string()
 }
 
+/// Whether a newer package is installed on disk than the running process (#39).
+#[derive(Serialize)]
+struct RestartPending {
+    running: String,
+    installed: String,
+    pending: bool,
+}
+
+/// After an `apt`/`.deb` update the postinst restarts the engine but NOT the running desktop app,
+/// so the GUI keeps executing the pre-update binary until it's relaunched. Compare the built-in
+/// VERSION to the installed package version (dpkg) so the UI can prompt a restart. No network.
+#[tauri::command]
+async fn restart_pending() -> RestartPending {
+    let running = VERSION.trim().to_string();
+    let installed = tauri::async_runtime::spawn_blocking(|| {
+        std::process::Command::new("dpkg-query")
+            .args(["-W", "-f=${Version}", "sluice-firewall"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default();
+    // Only prompt when we actually read an installed version and it's strictly newer than ours —
+    // never on a dev build running ahead of the packaged one.
+    let pending = !installed.is_empty() && version_newer(&installed, &running);
+    RestartPending {
+        running,
+        installed,
+        pending,
+    }
+}
+
 /// Result of an update check, shipped to the webview.
 #[derive(Serialize)]
 struct UpdateInfo {
@@ -2046,6 +2081,7 @@ fn main() {
             rdns,
             open_url,
             app_version,
+            restart_pending,
             check_for_update,
             download_and_apply_update,
             restart_app,

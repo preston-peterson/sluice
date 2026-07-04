@@ -16,6 +16,9 @@ follows [Semantic Versioning](https://semver.org/).
   from the **Inbound** view.
 - Default-deny inbound now always accepts **essential ICMPv6 neighbor discovery** (NS/NA/RA) — a
   default-deny input chain that drops NDP breaks IPv6 entirely.
+- **"Restart to apply" banner.** After an update installs a newer package than the running app —
+  e.g. an out-of-band `apt` upgrade, which restarts the engine but not the desktop window — a
+  banner appears offering a one-click **Restart now**, so you're not silently left on the old GUI.
 
 ### Changed
 

@@ -91,6 +91,41 @@ body {
 }
 .public-pill.on:hover { filter: brightness(1.15); color: var(--pending); }
 
+/* Restart-to-apply banner (#39): shown when a newer package is installed than the running process
+   (e.g. after an out-of-band `apt` update, which restarts the engine but not the desktop app). */
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.update-banner .ub-restart {
+  font: inherit;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  cursor: pointer;
+}
+.update-banner .ub-restart:hover { background: rgba(255, 255, 255, 0.3); }
+.update-banner .ub-dismiss {
+  margin-left: auto;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+}
+.update-banner .ub-dismiss:hover { color: #fff; }
+
 .mode-ctl { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .mode-ctl select {
   font: inherit;
