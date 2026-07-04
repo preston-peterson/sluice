@@ -6,8 +6,9 @@
 //!
 //! Two panes (`Tab` to switch): the live **Feed** (block a selected connection with `b`, or the
 //! whole host with `B`) and the **Rules** list (`u` removes the selected block, confirmed). `p`
-//! toggles public-network lockdown. All enforcement stays in the engine; this is just its client.
-//! `--plain` (or a non-TTY stdout) prints the feed as lines instead of the full-screen UI.
+//! toggles public-network lockdown, `/` filters the feed, `?` shows all keys. All enforcement stays
+//! in the engine; this is just its client. `--plain` (or a non-TTY stdout) prints the feed as lines
+//! instead of the full-screen UI.
 
 use std::collections::VecDeque;
 use std::io::{self, Stdout};
@@ -119,6 +120,9 @@ struct App {
     toast: Option<(String, bool)>, // (text, ok); cleared after a few ticks
     toast_ticks: u8,
     confirm: Option<Confirm>,
+    filter: String,     // live feed filter (matches process / host / IP); empty = off
+    filter_input: bool, // currently typing the filter
+    help: bool,         // help overlay shown
     cmd_tx: mpsc::UnboundedSender<Cmd>,
     quit: bool,
 }
@@ -143,8 +147,33 @@ impl App {
             toast: None,
             toast_ticks: 0,
             confirm: None,
+            filter: String::new(),
+            filter_input: false,
+            help: false,
             cmd_tx,
             quit: false,
+        }
+    }
+
+    /// Whether a feed row passes the active filter (case-insensitive substring over process, the
+    /// resolved host, and the raw IP). Empty filter matches everything.
+    fn matches(&self, r: &FeedRow) -> bool {
+        if self.filter.is_empty() {
+            return true;
+        }
+        let q = self.filter.to_lowercase();
+        r.process.to_lowercase().contains(&q)
+            || r.dest.to_lowercase().contains(&q)
+            || r.dst_ip.to_lowercase().contains(&q)
+    }
+
+    /// The feed row an action (block) applies to: the selection normally, or — when a filter is
+    /// active — the newest matching row (the filtered view follows the latest match).
+    fn act_row(&self) -> Option<&FeedRow> {
+        if self.filter.is_empty() {
+            self.rows.get(self.feed_sel)
+        } else {
+            self.rows.iter().rev().find(|r| self.matches(r))
         }
     }
 
@@ -294,7 +323,7 @@ impl App {
             self.set_toast("press Tab to focus the Feed, then block".into(), false);
             return;
         }
-        let Some(row) = self.rows.get(self.feed_sel) else {
+        let Some(row) = self.act_row() else {
             return;
         };
         if row.dst_ip.is_empty() {
@@ -344,7 +373,26 @@ impl App {
     }
 
     fn key(&mut self, k: KeyEvent, page: usize) {
-        // A pending confirmation captures all input until answered.
+        // Modal layers capture input first: help overlay, filter editing, then a confirm.
+        if self.help {
+            self.help = false; // any key dismisses help
+            return;
+        }
+        if self.filter_input {
+            match k.code {
+                KeyCode::Enter => self.filter_input = false, // apply, keep the filter
+                KeyCode::Esc => {
+                    self.filter.clear();
+                    self.filter_input = false;
+                }
+                KeyCode::Backspace => {
+                    self.filter.pop();
+                }
+                KeyCode::Char(c) => self.filter.push(c),
+                _ => {}
+            }
+            return;
+        }
         if self.confirm.is_some() {
             match k.code {
                 KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
@@ -358,8 +406,18 @@ impl App {
             return;
         }
         match k.code {
-            KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
+            KeyCode::Char('q') => self.quit = true,
+            // Esc clears an active filter first, else quits.
+            KeyCode::Esc => {
+                if self.filter.is_empty() {
+                    self.quit = true;
+                } else {
+                    self.filter.clear();
+                }
+            }
             KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
+            KeyCode::Char('/') => self.filter_input = true,
+            KeyCode::Char('?') => self.help = true,
             KeyCode::Tab | KeyCode::BackTab => {
                 self.focus = if self.focus == Pane::Feed {
                     Pane::Rules
@@ -695,6 +753,9 @@ fn ui(f: &mut Frame, app: &App) {
     if let Some(cf) = &app.confirm {
         render_confirm(f, cf);
     }
+    if app.help {
+        render_help(f);
+    }
 }
 
 fn render_status(f: &mut Frame, app: &App, area: Rect) {
@@ -755,22 +816,32 @@ fn render_status(f: &mut Frame, app: &App, area: Rect) {
 fn render_feed(f: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Pane::Feed;
     let visible = area.height.saturating_sub(3).max(1) as usize; // borders + header
-    let n = app.rows.len();
-    let sel = app.feed_sel.min(n.saturating_sub(1));
-    // Following pins to the bottom; otherwise honor the (pop_front-tracked) viewport anchor so a
-    // paused view stays frozen instead of scrolling as events keep arriving.
-    let start = if app.follow {
-        n.saturating_sub(visible)
+    let filtering = !app.filter.is_empty();
+
+    // Rows to draw + which drawn row is the action target (highlighted). Filtering shows the newest
+    // matches and targets the last one; otherwise the viewport-anchored selection.
+    let (shown, sel_in_shown): (Vec<&FeedRow>, Option<usize>) = if filtering {
+        let matches: Vec<&FeedRow> = app.rows.iter().filter(|r| app.matches(r)).collect();
+        let start = matches.len().saturating_sub(visible);
+        let slice = matches[start..].to_vec();
+        let sel = slice.len().checked_sub(1);
+        (slice, sel)
     } else {
-        app.view_top.min(n.saturating_sub(visible))
+        let n = app.rows.len();
+        let start = if app.follow {
+            n.saturating_sub(visible)
+        } else {
+            app.view_top.min(n.saturating_sub(visible))
+        };
+        let slice: Vec<&FeedRow> = app.rows.iter().skip(start).take(visible).collect();
+        let sel = app.feed_sel.checked_sub(start).filter(|&i| i < slice.len());
+        (slice, sel)
     };
-    let rows: Vec<TableRow> = app
-        .rows
+
+    let rows: Vec<TableRow> = shown
         .iter()
         .enumerate()
-        .skip(start)
-        .take(visible)
-        .map(|(idx, r)| {
+        .map(|(i, r)| {
             let dir = if r.inbound {
                 Span::styled("⬇", Style::default().fg(Color::Yellow))
             } else {
@@ -801,7 +872,7 @@ fn render_feed(f: &mut Frame, app: &App, area: Rect) {
                 )),
                 Cell::from(verdict),
             ]);
-            if focused && idx == sel {
+            if focused && Some(i) == sel_in_shown {
                 row.style(Style::default().bg(SEL_BG))
             } else {
                 row
@@ -813,10 +884,13 @@ fn render_feed(f: &mut Frame, app: &App, area: Rect) {
             .into_iter()
             .map(|h| Cell::from(Span::styled(h, Style::default().fg(Color::DarkGray)))),
     );
-    let title = if app.follow {
-        " Feed — live "
+    let title = if filtering {
+        let n = app.rows.iter().filter(|r| app.matches(r)).count();
+        format!(" Feed — filter “{}”  ({n} match) ", app.filter)
+    } else if app.follow {
+        " Feed — live ".to_string()
     } else {
-        " Feed — paused "
+        " Feed — paused ".to_string()
     };
     let border = if focused {
         Color::Cyan
@@ -899,6 +973,20 @@ fn render_rules(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn render_keybar(f: &mut Frame, app: &App, area: Rect) {
+    // While typing a filter, the keybar becomes the input line.
+    if app.filter_input {
+        let line = Line::from(vec![
+            Span::styled("/", Style::default().fg(Color::Cyan).bold()),
+            Span::styled(app.filter.clone(), Style::default().fg(Color::White)),
+            Span::styled("▌", Style::default().fg(Color::Cyan)),
+            Span::styled(
+                "   Enter apply · Esc clear",
+                Style::default().fg(Color::DarkGray).italic(),
+            ),
+        ]);
+        f.render_widget(Paragraph::new(line), area);
+        return;
+    }
     let mut k: Vec<Span> = Vec::new();
     let mut add = |key: &str, d: String| {
         k.push(Span::styled(
@@ -919,10 +1007,9 @@ fn render_keybar(f: &mut Frame, app: &App, area: Rect) {
             "→Feed".into()
         },
     );
-    add("↑↓", "select".into());
     if app.focus == Pane::Feed {
         add("b", "block".into());
-        add("B", "block host".into());
+        add("B", "host".into());
     } else {
         add("u", "unblock".into());
     }
@@ -934,8 +1021,52 @@ fn render_keybar(f: &mut Frame, app: &App, area: Rect) {
             "public on".into()
         },
     );
-    add("space", "pause".into());
+    add("/", "filter".into());
+    add("?", "help".into());
     f.render_widget(Paragraph::new(Line::from(k)), area);
+}
+
+fn render_help(f: &mut Frame) {
+    let area = centered_rect(52, 17, f.area());
+    f.render_widget(Clear, area);
+    let key = |k: &str| {
+        Span::styled(
+            format!("  {k:<10}"),
+            Style::default().fg(Color::Cyan).bold(),
+        )
+    };
+    let dsc = |d: &str| Span::styled(d.to_string(), Style::default().fg(Color::Gray));
+    let row = |k: &str, d: &str| Line::from(vec![key(k), dsc(d)]);
+    let lines = vec![
+        row("Tab", "switch Feed / Rules pane"),
+        row("↑ ↓", "move the selection"),
+        row("PgUp/Dn", "page the selection"),
+        row("Home/End", "jump to top / latest"),
+        row("space", "pause / resume the feed"),
+        row("/", "filter the feed (Enter apply, Esc clear)"),
+        row("b", "block the selected connection (ip:port)"),
+        row("B", "block the whole host (ip, any port)"),
+        row("u", "remove the selected rule (Rules pane)"),
+        row("p", "toggle public-network lockdown"),
+        row("r", "refresh rules + inbound state"),
+        row("q", "quit"),
+        Line::from(""),
+        Line::from(Span::styled(
+            "  any key to close",
+            Style::default().fg(Color::DarkGray).italic(),
+        )),
+    ];
+    f.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_style(Style::default().fg(Color::Cyan))
+                .title(Span::styled(
+                    " Keys ",
+                    Style::default().fg(Color::Cyan).bold(),
+                )),
+        ),
+        area,
+    );
 }
 
 fn render_confirm(f: &mut Frame, cf: &Confirm) {
