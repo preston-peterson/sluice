@@ -9,36 +9,37 @@ The whole product is built around a single deliberate split: a **small privilege
 ## The big picture
 
 ```
-                          ┌──────────────────── your machine ─────────────────────────┐
-                          │                                                            │
-  any process             │   ┌───────────── kernel ─────────────┐                     │
-  calls connect(2) ───────┼──▶│  eBPF cgroup/connect4 + connect6  │                     │
-                          │   │  • check BLOCKLIST / BLOCKLIST6    │── verdict ──▶ allow │
-                          │   │    (in-kernel deny, ~1µs)          │               /deny │
-                          │   │  • emit event to ring buffer       │                     │
-                          │   └───────────────┬───────────────────┘                     │
-                          │                   │ ring buffer (async drain)               │
-                          │                   ▼                                          │
-   inbound conntrack ─────┼──▶ ┌─────────────────────────────────┐                      │
-   NEW events             │    │   sluice-engine  (ROOT daemon)   │                      │
-                          │    │   • loads/attaches eBPF          │                      │
-   nftables inet sluice ◀─┼────│   • rule store → BLOCKLIST maps  │                      │
-   (inbound enforcement)  │    │   • /var/lib/sluice/rules.json   │                      │
-                          │    │   • DNS snoop (AF_PACKET)        │                      │
-   AF_PACKET DNS ─────────┼──▶ │   • /proc + Docker enrichment    │                      │
-                          │    │   • gRPC SERVER on a UDS         │                      │
-                          │    └───────────────┬─────────────────┘                      │
-                          │                    │ gRPC over /run/sluice/engine.sock       │
-                          │                    │ (0700 dir / 0600 sock, SO_PEERCRED)     │
-                          │                    ▼                                         │
-                          │    ┌─────────────────────────────────┐                      │
-                          │    │   sluice-ui  (UNPRIVILEGED app)  │                      │
-                          │    │   • gRPC CLIENT of the engine    │     ┌──────────────┐ │
-                          │    │   • live feed + views            │────▶│ desktop / tray│ │
-                          │    │   • writes rules (engine acts)   │     │ + notifications│ │
-                          │    │   • SQLite history (~/.local)    │     └──────────────┘ │
-                          │    └─────────────────────────────────┘                      │
-                          └────────────────────────────────────────────────────────────┘
+                          ┌────────────────────────── your machine ───────────────────────────┐
+                          │                                                                   │
+  any process             │   ┌───────────── kernel ──────────────┐                           │
+  calls connect(2) ───────┼──▶│ eBPF cgroup/connect4 + connect6   │                           │
+                          │   │ • check BLOCKLIST / BLOCKLIST6    │── verdict ──▶ allow       │
+                          │   │   (in-kernel deny, ~1µs)          │               / deny      │
+                          │   │ • emit event to ring buffer       │                           │
+                          │   └─────────────────┬─────────────────┘                           │
+                          │                     │ ring buffer (async drain)                   │
+                          │                     ▼                                             │
+  inbound conntrack ──────┼──▶┌───────────────────────────────────┐                           │
+  NEW events              │   │ sluice-engine  (ROOT daemon)      │                           │
+                          │   │ • loads/attaches eBPF             │                           │
+  nftables inet sluice ◀──┼───│ • rule store → BLOCKLIST maps     │                           │
+  (inbound enforcement)   │   │ • /var/lib/sluice/rules.json      │                           │
+                          │   │ • DNS snoop (AF_PACKET)           │                           │
+  AF_PACKET DNS ──────────┼──▶│ • /proc + Docker enrichment       │                           │
+                          │   │ • gRPC SERVER on a UDS            │                           │
+                          │   └─────────────────┬─────────────────┘                           │
+                          │                     │ gRPC over /run/sluice/engine.sock           │
+                          │                     │ (0700 dir / 0600 sock, SO_PEERCRED)         │
+                          │                     ▼                                             │
+                          │   ┌───────────────────────────────────┐     ┌─────────────────┐   │
+                          │   │ sluice-ui  (UNPRIVILEGED app)     │     │ desktop / tray  │   │
+                          │   │ • gRPC CLIENT of the engine       │────▶│ + notifications │   │
+                          │   │ • live feed + views               │     └─────────────────┘   │
+                          │   │ • writes rules (engine acts)      │                           │
+                          │   │ • SQLite history (~/.local)       │                           │
+                          │   └───────────────────────────────────┘                           │
+                          │                                                                   │
+                          └───────────────────────────────────────────────────────────────────┘
 ```
 
 Two processes, one socket between them. The engine runs as `root` and is the only thing that touches the kernel. The UI runs as your normal user, holds no privilege, and asks the engine to do anything that matters. Everything the engine learns about a connection it streams to the UI; everything the UI decides it sends back as a rule. There is no other coupling.
