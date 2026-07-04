@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Lean server package (`sluice-server`).** A headless install with just the enforcement engine, the
+  terminal client (`sluice-tui`), and the CLI (`sluice-rule`) — **no desktop app and no WebKit
+  dependency** (`Depends: nftables` only). For servers driven over SSH; conflicts with the desktop
+  `sluice-firewall` package (install one or the other). Build with `just package-server`.
+
 ### Fixed
 
 - **Clearer in-app update.** The progress no longer looks frozen during install — the status shows

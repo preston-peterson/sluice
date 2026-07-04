@@ -52,6 +52,11 @@ package: engine-build
     install -m 0644 engine/sluice-engine.service                              crates/sluice-ui/dist-engine/sluice-engine.service
     cd crates/sluice-ui && PROTOC="${PROTOC:-$HOME/.local/bin/protoc}" cargo tauri build --bundles deb
 
+# Build the LEAN server .deb (engine + sluice-tui + sluice-rule, no WebKit) into dist/. For headless
+# servers; conflicts with the desktop `sluice-firewall` package.
+package-server:
+    PROTOC="${PROTOC:-$HOME/.local/bin/protoc}" bash scripts/package-server.sh
+
 # Fetch the offline geoIP database (DB-IP Lite, CC-BY-4.0) for country lookups. Per-machine; not committed.
 geoip:
     bash scripts/fetch-geoip.sh
