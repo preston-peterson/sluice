@@ -6,7 +6,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- **Clearer in-app update.** The progress no longer looks frozen during install — the status shows
+  each stage (downloading → verifying signature → verifying checksum → installing) and pulses through
+  the ~30s dpkg step after you authorize, and on success a prominent **"installed — restart to apply"**
+  banner appears immediately instead of leaving you to find an unlabeled button.
 
 ## [0.1.19] — 2026-07-04
 

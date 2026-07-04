@@ -782,6 +782,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 #set-restart { color: #fff; background: var(--accent); border-color: transparent; font-weight: 600; animation: pulse-attn 1.6s ease-in-out infinite; }
 #set-restart:hover { filter: brightness(1.08); }
 @keyframes pulse-attn { 0%, 100% { box-shadow: 0 0 0 0 rgba(47, 111, 237, 0.5); } 50% { box-shadow: 0 0 0 5px rgba(47, 111, 237, 0); } }
+/* While an update is applying, gently pulse the status so a long "installing" step never looks frozen. */
+#set-update-row.updating #set-update-status { animation: pulse-dim 1.3s ease-in-out infinite; }
+@keyframes pulse-dim { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 .set-t { font-weight: 600; }
 .set-d { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .set-disclose { margin: 10px 12px; padding: 8px 10px; border: 1px solid var(--pending); border-radius: 8px; color: var(--muted); font-size: 12px; }
