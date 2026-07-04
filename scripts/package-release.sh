@@ -36,6 +36,7 @@ STAGE="crates/sluice-ui/dist-engine"; mkdir -p "$STAGE"
 install -m 0755 engine/loader/target/release/sluice-engine                 "$STAGE/sluice-engine"
 install -m 0644 engine/ebpf/target/bpfel-unknown-none/release/sluice-ebpf  "$STAGE/sluice-ebpf"
 install -m 0644 engine/sluice-engine.service                               "$STAGE/sluice-engine.service"
+install -m 0644 engine/sluice-lockdown.service                             "$STAGE/sluice-lockdown.service"
 echo -e "  ${GREEN}✓${RESET} staged engine artifacts"
 
 # 1b. Headless TUI (root workspace / stable) — shipped so servers can drive the engine over SSH.

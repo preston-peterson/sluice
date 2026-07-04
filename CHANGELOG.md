@@ -6,7 +6,18 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Opt-in fail-closed lockdown (#27).** A deliberately opt-in mode that **inverts** Sluice's
+  "engine-down = open" default: when armed, a persistent nftables table (input **and** output
+  `policy drop`) takes over whenever the engine isn't running — a crash, an explicit stop, or the
+  pre-attach window at boot — so the network fails **closed** instead of wide open. Only loopback,
+  established/related, ICMPv6, and your inbound allow-list survive, so a local console (and remote
+  SSH, if allow-listed) can always recover. **Off by default**; toggle it in **Settings → Protection**
+  (behind an explicit disclosure) or with `sluice-rule lockdown on|off|status`. Because it changes
+  what stopping the engine means, recovery is `sudo sluice-engine lockdown off` (works with no engine
+  running) or `sudo systemctl start sluice-engine`. Arming it with no TCP allow-list is refused to
+  prevent a remote lockout; removing the package always clears the table.
 
 ## [0.1.20] — 2026-07-04
 

@@ -35,6 +35,11 @@ message InboundPolicy {
   // essential ICMPv6 ND survive). Implies enforce; `enforce`/`allow` are preserved untouched so
   // switching it off restores the exact prior posture.
   bool public = 3;
+  // Fail-closed lockdown (#27): opt-in, off by default. When true, a persistent nftables table
+  // takes over whenever the ENGINE ISN'T RUNNING (crash/stop/pre-attach-at-boot) and fails CLOSED
+  // instead of the network going open. Deliberately inverts the "engine-down = open" default; the
+  // engine clears the table once attached. Persisted; takes effect the next time the engine is down.
+  bool lockdown = 4;
 }
 
 message WatchRequest {}

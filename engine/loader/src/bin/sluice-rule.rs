@@ -6,6 +6,10 @@
 //!   sluice-rule remove <id>           # id from `list`, e.g. v4:1.2.3.4:443
 //!   sluice-rule inbound               # show inbound posture
 //!   sluice-rule inbound-set on|off [tcp:PORT|udp:PORT ...]   # set inbound policy
+//!   sluice-rule lockdown [status|on|off] [--force]   # arm/disarm fail-closed lockdown (#27)
+//!
+//! Lockdown recovery when the engine is DOWN (gRPC unavailable) uses the engine binary directly,
+//! no daemon needed: `sudo sluice-engine lockdown off` (or `sudo systemctl start sluice-engine`).
 
 use sluice_proto::{
     sluice_engine_client::SluiceEngineClient, InboundAllow, InboundPolicy, InboundQuery,
@@ -106,17 +110,19 @@ async fn main() -> anyhow::Result<()> {
                 );
                 std::process::exit(2);
             }
-            // Preserve public-network mode (#38) — this subcommand edits enforce/allow only.
-            let public = client
+            // Preserve public-network mode (#38) + fail-closed lockdown (#27) — this subcommand
+            // edits enforce/allow only.
+            let cur = client
                 .get_inbound_policy(InboundQuery {})
                 .await
-                .map(|r| r.into_inner().public)
-                .unwrap_or(false);
+                .map(|r| r.into_inner())
+                .ok();
             let ack = client
                 .set_inbound_policy(InboundPolicy {
                     enforce,
                     allow,
-                    public,
+                    public: cur.as_ref().map(|c| c.public).unwrap_or(false),
+                    lockdown: cur.as_ref().map(|c| c.lockdown).unwrap_or(false),
                 })
                 .await?
                 .into_inner();
@@ -126,6 +132,72 @@ async fn main() -> anyhow::Result<()> {
             );
             if !ack.ok {
                 std::process::exit(1);
+            }
+        }
+        "lockdown" => {
+            // Fail-closed lockdown (#27). This goes via the engine (it must be UP to toggle here);
+            // when the engine is DOWN and the box is locked, recover with the direct, no-gRPC path:
+            // `sudo sluice-engine lockdown off` (or `sudo systemctl start sluice-engine`).
+            let sub = args.get(2).map(String::as_str).unwrap_or("status");
+            let cur = client
+                .get_inbound_policy(InboundQuery {})
+                .await?
+                .into_inner();
+            match sub {
+                "on" | "off" => {
+                    let on = sub == "on";
+                    let force = args.iter().any(|a| a == "--force");
+                    // Guard (mirrors #41): arming lockdown with no TCP allow-list drops ALL new
+                    // inbound (incl. SSH) whenever the engine is down — a remote lockout. Refuse
+                    // unless --force (safe at a physical desktop).
+                    let has_tcp = cur
+                        .allow
+                        .iter()
+                        .any(|a| a.proto.eq_ignore_ascii_case("tcp"));
+                    if on && !has_tcp && !force {
+                        eprintln!(
+                            "refusing: lockdown with no TCP inbound allow-list drops ALL new inbound \
+                             (including SSH) whenever the engine is down.\n  add your port first \
+                             (`inbound-set on tcp:22 …`), or pass --force at a physical desktop."
+                        );
+                        std::process::exit(2);
+                    }
+                    let ack = client
+                        .set_inbound_policy(InboundPolicy {
+                            enforce: cur.enforce,
+                            allow: cur.allow,
+                            public: cur.public,
+                            lockdown: on,
+                        })
+                        .await?
+                        .into_inner();
+                    println!(
+                        "lockdown {} -> ok={} {}",
+                        if on { "enabled" } else { "disabled" },
+                        ack.ok,
+                        ack.error
+                    );
+                    if on && ack.ok {
+                        println!(
+                            "armed: the network fails closed whenever the engine is down. Recover \
+                             with `sudo sluice-engine lockdown off` or `sudo systemctl start \
+                             sluice-engine`."
+                        );
+                    }
+                    if !ack.ok {
+                        std::process::exit(1);
+                    }
+                }
+                _ => {
+                    println!(
+                        "lockdown: {}",
+                        if cur.lockdown {
+                            "ENABLED (network fails closed whenever the engine is down)"
+                        } else {
+                            "disabled"
+                        }
+                    );
+                }
             }
         }
         _ => {

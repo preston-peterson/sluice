@@ -1,0 +1,18 @@
+[Unit]
+Description=Sluice fail-closed lockdown (persistent nftables while the engine is down)
+Documentation=https://github.com/preston-peterson/sluice
+# Cold-boot protection (#27): install the fail-closed table BEFORE the engine attaches, so the
+# boot→attach window fails closed when lockdown is armed. Ordered in multi-user.target (not earlier)
+# so it doesn't block boot-time DHCP — by here the lease is up; the engine clears the table once it
+# has attached. A no-op unless the saved posture has lockdown armed, so it's safe to always enable.
+Before=sluice-engine.service
+After=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Installs the fail-closed table IFF lockdown is armed in /var/lib/sluice/inbound.json; else no-op.
+ExecStart=/usr/lib/sluice/sluice-engine lockdown apply
+
+[Install]
+WantedBy=multi-user.target

@@ -387,7 +387,28 @@ starts.
 
 Because the engine is default-allow with a denylist, a *running* engine can't
 lock you out either — only destinations you explicitly blocked are blocked.
-Stopping the service is the universal escape hatch regardless.
+Stopping the service is the universal escape hatch — **unless you armed fail-closed
+lockdown** (below).
+
+### With fail-closed lockdown armed (#27)
+
+If you turned on **fail-closed lockdown** (Settings → Protection, or
+`sluice-rule lockdown on`), the rule above **inverts**: stopping the engine makes the
+network fail **closed**, not open. A persistent nftables table drops everything except
+loopback, established/related connections, ICMPv6, and your inbound allow-list. To
+reopen the network:
+
+```bash
+sudo sluice-engine lockdown off       # disarm lockdown + remove the table → network open
+# …or keep lockdown armed and bring enforcement back:
+sudo systemctl start sluice-engine    # the engine re-attaches and clears the table
+# hard, one-time flush if you can't run either of the above:
+sudo nft delete table inet sluice_lockdown
+```
+
+Loopback is always open, so a **local console** can always run these. On a **remote**
+box your SSH allow-list entry stays reachable — which is why arming lockdown with an
+empty allow-list is refused (it would strand you).
 
 ## Updating
 

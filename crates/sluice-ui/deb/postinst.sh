@@ -36,6 +36,10 @@ fi
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
   systemctl enable sluice-engine.service >/dev/null 2>&1 || true
+  # Fail-closed lockdown boot unit (#27) — always enabled, but a no-op unless lockdown is armed in
+  # /var/lib/sluice/inbound.json. It installs the persistent nftables table before the engine
+  # attaches at boot so the boot→attach window fails closed when armed.
+  systemctl enable sluice-lockdown.service >/dev/null 2>&1 || true
 
   READY=/run/sluice/engine.ready
   BK=/var/lib/sluice/engine-rollback

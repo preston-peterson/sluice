@@ -36,6 +36,7 @@ trap 'rm -rf "$STAGE"' EXIT
 install -Dm0755 engine/loader/target/release/sluice-engine                "$STAGE/usr/lib/sluice/sluice-engine"
 install -Dm0644 engine/ebpf/target/bpfel-unknown-none/release/sluice-ebpf "$STAGE/usr/lib/sluice/sluice-ebpf"
 install -Dm0644 engine/sluice-engine.service                              "$STAGE/usr/lib/systemd/system/sluice-engine.service"
+install -Dm0644 engine/sluice-lockdown.service                            "$STAGE/usr/lib/systemd/system/sluice-lockdown.service"
 install -Dm0755 target/release/sluice-tui                                 "$STAGE/usr/bin/sluice-tui"
 install -Dm0755 engine/loader/target/release/sluice-rule                  "$STAGE/usr/bin/sluice-rule"
 

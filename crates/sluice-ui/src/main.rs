@@ -480,6 +480,8 @@ struct InboundDto {
     allow: Vec<PortDto>,
     /// Public-network mode (#38): inbound locked down, allow-list suspended (implies enforce).
     public: bool,
+    /// Fail-closed lockdown (#27): armed => the network fails closed whenever the engine is down.
+    lockdown: bool,
 }
 
 fn engine_get_inbound(uds: &str) -> Result<InboundDto, String> {
@@ -493,6 +495,7 @@ fn engine_get_inbound(uds: &str) -> Result<InboundDto, String> {
         Ok(InboundDto {
             enforce: p.enforce,
             public: p.public,
+            lockdown: p.lockdown,
             allow: p
                 .allow
                 .into_iter()
@@ -510,6 +513,7 @@ fn engine_set_inbound(
     enforce: bool,
     allow: Vec<PortDto>,
     public: bool,
+    lockdown: bool,
 ) -> Result<(), String> {
     engine_block_on(async {
         let mut c = engine_connect(uds).await.map_err(|e| e.to_string())?;
@@ -517,6 +521,7 @@ fn engine_set_inbound(
             .set_inbound_policy(sluice_proto::InboundPolicy {
                 enforce,
                 public,
+                lockdown,
                 allow: allow
                     .into_iter()
                     .map(|p| sluice_proto::InboundAllow {
@@ -1871,6 +1876,7 @@ fn get_inbound(state: State<AppState>) -> InboundDto {
         enforce: false,
         allow: Vec::new(),
         public: false,
+        lockdown: false,
     })
 }
 
@@ -1883,7 +1889,13 @@ fn set_inbound(
     allow: Vec<PortDto>,
     public: bool,
 ) -> RuleResult {
-    match engine_set_inbound(&state.engine_uds, enforce, allow, public) {
+    // Preserve the fail-closed lockdown flag (#27) — this control edits enforce/allow/public only;
+    // set_inbound_policy replaces the WHOLE posture, so without this, editing inbound would silently
+    // disarm lockdown.
+    let lockdown = engine_get_inbound(&state.engine_uds)
+        .map(|d| d.lockdown)
+        .unwrap_or(false);
+    match engine_set_inbound(&state.engine_uds, enforce, allow, public, lockdown) {
         Ok(()) => RuleResult {
             ok: true,
             message: if public {
@@ -1892,6 +1904,36 @@ fn set_inbound(
                 "inbound enforcing".to_string()
             } else {
                 "inbound observe".to_string()
+            },
+        },
+        Err(e) => RuleResult {
+            ok: false,
+            message: e,
+        },
+    }
+}
+
+/// Arm/disarm fail-closed lockdown (#27) without disturbing the inbound posture. Gated by a
+/// disclosure dialog in the UI because it changes what stopping the engine means (fail closed, not
+/// open). Preserves enforce/allow/public.
+#[tauri::command]
+fn set_lockdown(state: State<AppState>, on: bool) -> RuleResult {
+    let cur = match engine_get_inbound(&state.engine_uds) {
+        Ok(c) => c,
+        Err(e) => {
+            return RuleResult {
+                ok: false,
+                message: e,
+            }
+        }
+    };
+    match engine_set_inbound(&state.engine_uds, cur.enforce, cur.allow, cur.public, on) {
+        Ok(()) => RuleResult {
+            ok: true,
+            message: if on {
+                "fail-closed lockdown armed".to_string()
+            } else {
+                "fail-closed lockdown disarmed".to_string()
             },
         },
         Err(e) => RuleResult {
@@ -2063,6 +2105,7 @@ fn main() {
             engine_mode,
             get_inbound,
             set_inbound,
+            set_lockdown,
             create_rule,
             list_rules,
             remove_rule,

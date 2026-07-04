@@ -12,7 +12,7 @@
 use std::{
     io::Write,
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -37,6 +37,14 @@ pub struct InboundConfig {
     /// posture. Implies enforcement regardless of `enforce`.
     #[serde(default)]
     pub public: bool,
+    /// Fail-closed lockdown (#27): opt-in, off by default. When true, a persistent
+    /// `inet sluice_lockdown` table (input + output `policy drop`) takes over whenever the engine
+    /// ISN'T running — a crash, an explicit stop, or the pre-attach window at boot — so the network
+    /// fails CLOSED instead of going wide open. It deliberately inverts the normal "engine-down =
+    /// open" default; the engine removes the table once it has attached. Only loopback,
+    /// established/related, ICMPv6 ND, and the inbound allow-list survive.
+    #[serde(default)]
+    pub lockdown: bool,
 }
 
 impl InboundConfig {
@@ -195,6 +203,125 @@ fn ruleset(cfg: &InboundConfig) -> String {
     )
 }
 
+// ----- Fail-closed lockdown (#27) --------------------------------------------------------------
+//
+// A SEPARATE `inet sluice_lockdown` table with input AND output `policy drop`, installed only when
+// the engine is NOT running (boot pre-attach, crash, or explicit stop) so the network fails CLOSED.
+// Outbound must be nftables here because the eBPF cgroup/connect program is gone with the engine.
+// The engine removes this table once it has attached (it enforces via eBPF + `inet sluice` then).
+
+/// The lockdown table name (distinct from the live `inet sluice`).
+const LOCKDOWN_TABLE: &str = "sluice_lockdown";
+
+/// Read the persisted inbound posture straight off disk — used by the standalone `lockdown`
+/// subcommands, which run precisely because the engine (and its in-memory config) isn't up.
+pub fn read_config(path: &Path) -> InboundConfig {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// Flip the persisted `lockdown` flag directly on disk (for `sluice-engine lockdown on|off`, which
+/// must work with no engine running). Preserves the rest of the posture; writes `0600`.
+pub fn persist_lockdown(path: &Path, on: bool) -> std::io::Result<InboundConfig> {
+    let mut cfg = read_config(path);
+    cfg.lockdown = on;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let json = serde_json::to_string_pretty(&cfg).unwrap_or_else(|_| "{}".into());
+    std::fs::write(path, json)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(cfg)
+}
+
+/// Install the fail-closed table (boot unit + engine `ExecStopPost` when lockdown is enabled). The
+/// live `inet sluice` table is removed first — the lockdown table takes over inbound while down.
+pub fn apply_lockdown(cfg: &InboundConfig) -> std::io::Result<()> {
+    let _ = teardown();
+    nft(&lockdown_ruleset(cfg))
+}
+
+/// Remove the fail-closed table — the engine's takeover on start, and the manual recovery path.
+pub fn lockdown_teardown() -> std::io::Result<()> {
+    nft(&format!(
+        "add table inet {LOCKDOWN_TABLE}\ndelete table inet {LOCKDOWN_TABLE}\n"
+    ))
+}
+
+/// Is the fail-closed table currently loaded (i.e. is the network locked down right now)?
+pub fn lockdown_active() -> bool {
+    Command::new("nft")
+        .args(["list", "table", "inet", LOCKDOWN_TABLE])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Build the fail-closed ruleset: input + output default-drop, keeping only what's structural
+/// (loopback, established/related, ICMPv6 ND) plus the inbound allow-list (so SSH stays reachable
+/// for recovery). Outbound otherwise closed. Separated from apply for testability.
+fn lockdown_ruleset(cfg: &InboundConfig) -> String {
+    let mut tcp = Vec::new();
+    let mut udp = Vec::new();
+    for a in &cfg.allow {
+        if a.proto.eq_ignore_ascii_case("udp") {
+            udp.push(a.port)
+        } else {
+            tcp.push(a.port)
+        }
+    }
+    let ports = |v: &[u16]| {
+        v.iter()
+            .map(|p| p.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    // INPUT: mirror the live enforce chain's structural allows + the allow-list, then drop.
+    let mut input = String::new();
+    input.push_str("      ct state established,related accept\n");
+    input.push_str("      iif \"lo\" accept\n");
+    input.push_str("      ct state invalid drop\n");
+    input.push_str(
+        "      icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept\n",
+    );
+    if !tcp.is_empty() {
+        input.push_str(&format!("      tcp dport {{ {} }} accept\n", ports(&tcp)));
+    }
+    if !udp.is_empty() {
+        input.push_str(&format!("      udp dport {{ {} }} accept\n", ports(&udp)));
+    }
+    input.push_str("      meta pkttype { broadcast, multicast } drop\n");
+
+    // OUTPUT: only loopback + replies to accepted connections + the ICMPv6 ND we originate. Every
+    // NEW outbound is dropped — this is the fail-closed half the eBPF program can't cover when down.
+    let mut output = String::new();
+    output.push_str("      ct state established,related accept\n");
+    output.push_str("      oif \"lo\" accept\n");
+    output.push_str(
+        "      icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept\n",
+    );
+
+    format!(
+        "add table inet {LOCKDOWN_TABLE}\n\
+         delete table inet {LOCKDOWN_TABLE}\n\
+         add table inet {LOCKDOWN_TABLE} {{\n\
+         \x20 chain input {{\n\
+         \x20   type filter hook input priority 0; policy drop;\n\
+         {input}\
+         \x20 }}\n\
+         \x20 chain output {{\n\
+         \x20   type filter hook output priority 0; policy drop;\n\
+         {output}\
+         \x20 }}\n\
+         }}\n"
+    )
+}
+
 /// Pipe a ruleset to `nft -f -`.
 fn nft(ruleset: &str) -> std::io::Result<()> {
     let mut child = Command::new("nft")
@@ -227,6 +354,7 @@ mod tests {
         InboundConfig {
             enforce,
             public,
+            lockdown: false,
             allow: vec![
                 AllowPort {
                     proto: "tcp".into(),
@@ -279,6 +407,45 @@ mod tests {
             assert!(nd < drop, "ND must precede the multicast drop");
             assert!(drop < log, "multicast drop must precede the log rule");
         }
+    }
+
+    #[test]
+    fn lockdown_drops_both_directions_but_keeps_recovery_paths() {
+        let r = lockdown_ruleset(&cfg(false, false));
+        // Two chains, both fail closed.
+        assert!(r.contains("chain input"), "has an input chain");
+        assert!(r.contains("chain output"), "has an output chain");
+        assert_eq!(
+            r.matches("policy drop").count(),
+            2,
+            "input AND output default-drop"
+        );
+        // Separate table from the live one.
+        assert!(r.contains("table inet sluice_lockdown"));
+        // Recovery paths survive: loopback both ways, established, and the inbound allow-list (SSH).
+        assert!(r.contains("iif \"lo\" accept"), "inbound loopback");
+        assert!(r.contains("oif \"lo\" accept"), "outbound loopback");
+        assert_eq!(
+            r.matches("ct state established,related accept").count(),
+            2,
+            "established accepted in both directions (so replies + the SSH session survive)"
+        );
+        assert!(
+            r.contains("tcp dport { 22 } accept"),
+            "SSH stays reachable for recovery"
+        );
+    }
+
+    #[test]
+    fn lockdown_output_has_no_general_egress() {
+        // The only outbound allowances are structural: loopback, established, ICMPv6 ND. No new
+        // egress (no DNS, no dport allows on output) — that's the fail-closed guarantee.
+        let out = lockdown_ruleset(&cfg(false, false));
+        let out_chain = &out[out.find("chain output").unwrap()..];
+        assert!(
+            !out_chain.contains("dport"),
+            "no destination-port egress in the output chain: {out_chain}"
+        );
     }
 
     #[test]

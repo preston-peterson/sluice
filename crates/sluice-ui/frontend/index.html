@@ -357,6 +357,30 @@
             </div>
           </div>
           <div class="set-sect">
+            <div class="set-sect-h">Protection</div>
+            <div class="set-disclose">
+              ⚠ Fail-closed lockdown <b>inverts Sluice's safe default</b>. Normally, if the engine
+              stops or crashes the network stays open. With lockdown armed, the network fails
+              <b>closed</b> whenever the engine is down — only loopback, established connections,
+              ICMPv6, and your inbound allow-list survive. Stopping the engine will then <b>lock</b>
+              the network, not open it. Recover with
+              <span class="mono">sudo sluice-engine lockdown off</span> or
+              <span class="mono">sudo systemctl start sluice-engine</span>.
+            </div>
+            <div class="set-row">
+              <div>
+                <div class="set-t">Fail-closed lockdown</div>
+                <div class="set-d">
+                  Off by default. Arms a persistent firewall that takes over whenever the engine
+                  isn't running — a crash, a stop, or the moment before it attaches at boot — so
+                  nothing gets in or out unpoliced. On a <b>remote</b> machine, add your SSH port to
+                  the Inbound allow-list first, or a lockdown could lock you out.
+                </div>
+              </div>
+              <button id="set-lockdown" class="toggle-btn" type="button" aria-pressed="false">Off</button>
+            </div>
+          </div>
+          <div class="set-sect">
             <div class="set-sect-h">Updates</div>
             <div class="set-disclose">
               ⚠ Updates are the only feature that reaches the network. Everything here is off by

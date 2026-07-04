@@ -19,6 +19,11 @@ StateDirectory=sluice
 StateDirectoryMode=0700
 Restart=always
 RestartSec=2
+# Fail-closed lockdown (#27): when the engine stops OR crashes, hand off to the persistent nftables
+# table if lockdown is armed (else this reopens the network, as before). systemd runs ExecStopPost on
+# crash too, so a dead engine fails closed instead of leaving the network wide open. No-op when
+# lockdown is disabled.
+ExecStopPost=/usr/lib/sluice/sluice-engine lockdown apply
 
 [Install]
 WantedBy=multi-user.target

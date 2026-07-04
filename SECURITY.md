@@ -87,6 +87,8 @@ Sluice is a firewall: a bug that *over-blocks* can take a machine offline. The d
 
   Stopping the service detaches the eBPF programs and removes the inbound nftables table, returning the host to its normal, unfiltered state.
 
+**Opt-in exception — fail-closed lockdown (#27).** Everything above biases toward *open* when the engine is down. A deliberately opt-in **lockdown** mode inverts that for people who would rather lose connectivity than run unpoliced: when armed, a persistent nftables table (input **and** output `policy drop`) takes over whenever the engine isn't running — a crash, a stop, or the pre-attach window at boot — so the network fails **closed**. It is off by default and never enabled implicitly. Even locked, loopback, established/related, ICMPv6, and your inbound allow-list stay open, so a local console (and remote SSH, if allow-listed) can always recover with `sudo sluice-engine lockdown off` or `sudo systemctl start sluice-engine`; arming it with no TCP allow-list is refused to prevent a remote lockout. Because it changes what "stop the engine" means, the desktop toggle sits behind an explicit disclosure.
+
 ## Data at Rest
 
 Sluice stores two kinds of data locally, and both are owner-readable only:

@@ -617,13 +617,15 @@ async fn run_cmd(c: &mut Client, cmd: Cmd, tx: &mpsc::Sender<Msg>) -> Result<()>
             tx.send(Msg::Rules(to_rule_rows(list.rules))).await.ok();
         }
         Cmd::SetPublic(on) => {
-            // Preserve enforce + the allow-list; only flip public (the engine suspends the list).
+            // Preserve enforce + the allow-list + lockdown (#27); only flip public (the engine
+            // suspends the list). set_inbound_policy replaces the WHOLE posture, so pass them all.
             let cur = c.get_inbound_policy(InboundQuery {}).await?.into_inner();
             let ack = c
                 .set_inbound_policy(InboundPolicy {
                     enforce: cur.enforce,
                     allow: cur.allow,
                     public: on,
+                    lockdown: cur.lockdown,
                 })
                 .await?
                 .into_inner();

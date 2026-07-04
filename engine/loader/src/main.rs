@@ -77,6 +77,15 @@ const DEFAULT_RULES: &str = "/var/lib/sluice/rules.json";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // #27: standalone fail-closed lockdown control. Handled FIRST — it loads no BPF and starts no
+    // gRPC server, because it's invoked precisely when the engine is (or should be) down: the
+    // sluice-lockdown.service boot unit, the engine's ExecStopPost hook, and manual recovery all
+    // call `sluice-engine lockdown <cmd>`.
+    let argv: Vec<String> = std::env::args().collect();
+    if argv.get(1).map(String::as_str) == Some("lockdown") {
+        return run_lockdown(argv.get(2).map(String::as_str).unwrap_or("status"), &argv);
+    }
+
     // Where the compiled BPF object lives. Default points at the sibling ebpf build output;
     // override with SLUICE_BPF_OBJ.
     let obj = std::env::var("SLUICE_BPF_OBJ").unwrap_or_else(|_| {
@@ -130,6 +139,12 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| "/var/lib/sluice/inbound.json".to_string());
     let inbound = Arc::new(Mutex::new(nft::Inbound::load(PathBuf::from(&inbound_path))));
     inbound.lock().unwrap().startup();
+    // #27: the engine has now attached (eBPF outbound is live) and inbound is configured, so remove
+    // any fail-closed table the boot unit or a prior crash's ExecStopPost installed — the engine has
+    // taken over enforcement. No-op when lockdown was never armed.
+    if let Err(e) = nft::lockdown_teardown() {
+        eprintln!("[sluice] WARN: couldn't clear the fail-closed lockdown table: {e}");
+    }
 
     // DNS snoop (E4): an IP→hostname cache populated from DNS responses, used to label events.
     let dns_cache = dns::DnsCache::default();
@@ -310,6 +325,81 @@ async fn main() -> anyhow::Result<()> {
         );
     } else {
         eprintln!("[sluice] inbound table removed; inbound reopened.");
+    }
+    Ok(())
+}
+
+/// #27 — the `sluice-engine lockdown <cmd>` subcommands. They act directly on nftables + the
+/// on-disk posture with NO engine, NO BPF, NO gRPC — that's the whole point: lockdown is what runs
+/// when the engine is down. Invoked by `sluice-lockdown.service` (boot), the engine's
+/// `ExecStopPost` hook (stop/crash), and by an admin recovering a locked box.
+fn run_lockdown(cmd: &str, argv: &[String]) -> anyhow::Result<()> {
+    let path = PathBuf::from(
+        std::env::var("SLUICE_INBOUND").unwrap_or_else(|_| "/var/lib/sluice/inbound.json".into()),
+    );
+    match cmd {
+        // Boot unit + ExecStopPost: fail closed IF enabled, else ensure neither table lingers (open).
+        "apply" => {
+            let cfg = nft::read_config(&path);
+            if cfg.lockdown {
+                nft::apply_lockdown(&cfg)?;
+                eprintln!(
+                    "[sluice] lockdown ARMED — fail-closed nftables installed (engine down)."
+                );
+            } else {
+                let _ = nft::lockdown_teardown();
+                let _ = nft::teardown();
+                eprintln!("[sluice] lockdown off — network open.");
+            }
+        }
+        // Engine takeover on start; also the one-shot manual flush to un-strand a locked box.
+        "clear" => {
+            nft::lockdown_teardown()?;
+            eprintln!("[sluice] fail-closed table removed; network open.");
+        }
+        "on" => {
+            let cfg = nft::read_config(&path);
+            let has_tcp = cfg
+                .allow
+                .iter()
+                .any(|a| a.proto.eq_ignore_ascii_case("tcp"));
+            let force = argv.iter().any(|a| a == "--force");
+            if !has_tcp && !force {
+                anyhow::bail!(
+                    "refusing: lockdown with no TCP inbound allow-list drops ALL new inbound \
+                     (including SSH) whenever the engine is down — on a remote box you'd need \
+                     console access to recover. Add your port first (e.g. `sluice-rule inbound-set \
+                     on tcp:22`), or pass --force for a deliberate full lockdown (fine at a physical \
+                     desktop)."
+                );
+            }
+            nft::persist_lockdown(&path, true)?;
+            eprintln!(
+                "[sluice] lockdown ENABLED — armed; it activates whenever the engine is down. \
+                 Recover with `sudo sluice-engine lockdown off` or `sudo systemctl start sluice-engine`."
+            );
+        }
+        "off" => {
+            nft::persist_lockdown(&path, false)?;
+            let _ = nft::lockdown_teardown();
+            eprintln!("[sluice] lockdown DISABLED — fail-closed table removed; network open.");
+        }
+        "status" => {
+            let cfg = nft::read_config(&path);
+            println!(
+                "lockdown enabled: {}",
+                if cfg.lockdown { "yes" } else { "no" }
+            );
+            println!(
+                "currently locked:  {}",
+                if nft::lockdown_active() {
+                    "YES — network is fail-closed right now"
+                } else {
+                    "no"
+                }
+            );
+        }
+        other => anyhow::bail!("unknown lockdown subcommand '{other}' (apply|clear|on|off|status)"),
     }
     Ok(())
 }
@@ -620,6 +710,7 @@ impl SluiceEngine for EngineSvc {
         Ok(Response::new(InboundPolicy {
             enforce: cfg.enforce,
             public: cfg.public,
+            lockdown: cfg.lockdown,
             allow: cfg
                 .allow
                 .into_iter()
@@ -639,6 +730,7 @@ impl SluiceEngine for EngineSvc {
         let cfg = nft::InboundConfig {
             enforce: p.enforce,
             public: p.public,
+            lockdown: p.lockdown,
             allow: p
                 .allow
                 .into_iter()
