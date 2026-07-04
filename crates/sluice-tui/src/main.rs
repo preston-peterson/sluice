@@ -105,6 +105,8 @@ struct App {
     rows: VecDeque<FeedRow>,
     follow: bool,    // feed selection sticks to the newest row
     feed_sel: usize, // absolute index into rows
+    view_top: usize, // absolute index of the top visible feed row (when not following)
+    view_h: usize,   // feed viewport height in rows (kept in sync from the last draw)
     rules: Vec<RuleRow>,
     rule_sel: usize,
     focus: Pane,
@@ -127,6 +129,8 @@ impl App {
             rows: VecDeque::with_capacity(CAP),
             follow: true,
             feed_sel: 0,
+            view_top: 0,
+            view_h: 20,
             rules: Vec::new(),
             rule_sel: 0,
             focus: Pane::Feed,
@@ -213,7 +217,9 @@ impl App {
         });
         while self.rows.len() > CAP {
             self.rows.pop_front();
+            // Every index shifts down by one; move the anchors with it so a paused view stays put.
             self.feed_sel = self.feed_sel.saturating_sub(1);
+            self.view_top = self.view_top.saturating_sub(1);
         }
         if self.follow {
             self.feed_sel = self.rows.len().saturating_sub(1);
@@ -227,9 +233,24 @@ impl App {
                 if n == 0 {
                     return;
                 }
+                let h = self.view_h.max(1);
+                // While following, the viewport is pinned to the bottom — seed view_top there before
+                // moving, so the first scroll-up starts from what's on screen.
+                if self.follow {
+                    self.view_top = n.saturating_sub(h);
+                }
                 let next = (self.feed_sel.min(n - 1) as isize + delta).clamp(0, n as isize - 1);
                 self.feed_sel = next as usize;
                 self.follow = self.feed_sel == n - 1;
+                // Scroll the viewport only when the selection would leave it.
+                if self.feed_sel < self.view_top {
+                    self.view_top = self.feed_sel;
+                } else if self.feed_sel >= self.view_top + h {
+                    self.view_top = self.feed_sel + 1 - h;
+                }
+                if self.follow {
+                    self.view_top = n.saturating_sub(h);
+                }
             }
             Pane::Rules => {
                 let n = self.rules.len();
@@ -245,12 +266,15 @@ impl App {
     fn jump(&mut self, top: bool) {
         match self.focus {
             Pane::Feed => {
+                let h = self.view_h.max(1);
                 if top {
                     self.feed_sel = 0;
                     self.follow = false;
+                    self.view_top = 0;
                 } else {
                     self.feed_sel = self.rows.len().saturating_sub(1);
                     self.follow = true;
+                    self.view_top = self.rows.len().saturating_sub(h);
                 }
             }
             Pane::Rules => {
@@ -345,8 +369,13 @@ impl App {
             }
             KeyCode::Char(' ') => {
                 self.follow = !self.follow;
+                let n = self.rows.len();
                 if self.follow {
-                    self.feed_sel = self.rows.len().saturating_sub(1);
+                    self.feed_sel = n.saturating_sub(1);
+                } else {
+                    // Pause: freeze the viewport exactly where it is (the current bottom).
+                    self.view_top = n.saturating_sub(self.view_h.max(1));
+                    self.feed_sel = n.saturating_sub(1);
                 }
             }
             KeyCode::Up => self.nav(-1),
@@ -678,7 +707,9 @@ fn render_status(f: &mut Frame, app: &App, area: Rect) {
         Span::styled("observe", Style::default().fg(Color::DarkGray))
     };
     let mut spans = vec![
-        Span::styled("▚ Sluice", Style::default().fg(Color::White).bold()),
+        // A bullseye glyph echoing the GUI's concentric-ring icon (blue rings, bright core).
+        Span::styled("◎", Style::default().fg(Color::LightBlue)),
+        Span::styled(" Sluice", Style::default().fg(Color::White).bold()),
         sep(),
         Span::raw("engine "),
         Span::styled(
@@ -726,10 +757,13 @@ fn render_feed(f: &mut Frame, app: &App, area: Rect) {
     let visible = area.height.saturating_sub(3).max(1) as usize; // borders + header
     let n = app.rows.len();
     let sel = app.feed_sel.min(n.saturating_sub(1));
-    let mut start = n.saturating_sub(visible);
-    if sel < start {
-        start = sel;
-    }
+    // Following pins to the bottom; otherwise honor the (pop_front-tracked) viewport anchor so a
+    // paused view stays frozen instead of scrolling as events keep arriving.
+    let start = if app.follow {
+        n.saturating_sub(visible)
+    } else {
+        app.view_top.min(n.saturating_sub(visible))
+    };
     let rows: Vec<TableRow> = app
         .rows
         .iter()
@@ -1014,6 +1048,14 @@ async fn main() -> Result<()> {
 
     let mut app = App::new(cmd_tx);
     let page = 10usize;
+    // Feed viewport height = terminal rows minus the status(1) + rules(7) + keybar(1) chrome and the
+    // feed's own border(2) + header(1). Kept current so scroll math matches what's drawn.
+    let sync_view_h = |app: &mut App, term: &Terminal<CrosstermBackend<Stdout>>| {
+        if let Ok(sz) = term.size() {
+            app.view_h = (sz.height as usize).saturating_sub(12).max(1);
+        }
+    };
+    sync_view_h(&mut app, &terminal);
     // Load the current rules + inbound posture up front.
     app.send(Cmd::RefreshRules);
     app.send(Cmd::RefreshInbound);
@@ -1040,6 +1082,7 @@ async fn main() -> Result<()> {
         if app.quit {
             break;
         }
+        sync_view_h(&mut app, &terminal);
         terminal.draw(|f| ui(f, &app))?;
     }
 
