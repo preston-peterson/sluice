@@ -82,9 +82,11 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         "inbound-set" => {
+            let force = args.iter().any(|a| a == "--force");
             let enforce = args.get(2).map(|s| s == "on").unwrap_or(false);
             let allow: Vec<InboundAllow> = args[3.min(args.len())..]
                 .iter()
+                .filter(|s| !s.starts_with("--")) // skip flags like --force
                 .filter_map(|s| {
                     let (proto, port) = s.split_once(':')?;
                     Some(InboundAllow {
@@ -93,6 +95,17 @@ async fn main() -> anyhow::Result<()> {
                     })
                 })
                 .collect();
+            // Safety guard (#41): enforcing with an EMPTY allow-list drops every inbound port —
+            // including SSH — which is an easy way to lock yourself out of a remote box. Refuse
+            // unless --force makes it a deliberate full lockdown.
+            if enforce && allow.is_empty() && !force {
+                eprintln!(
+                    "refusing: 'inbound-set on' with no ports removes ALL allow rules (including \
+                     SSH) and can lock you out.\n  give the ports to allow, e.g. \
+                     `inbound-set on tcp:22 tcp:443`, or pass --force for a deliberate full lockdown."
+                );
+                std::process::exit(2);
+            }
             // Preserve public-network mode (#38) — this subcommand edits enforce/allow only.
             let public = client
                 .get_inbound_policy(InboundQuery {})
