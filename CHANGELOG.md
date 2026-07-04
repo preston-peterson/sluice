@@ -10,11 +10,24 @@ follows [Semantic Versioning](https://semver.org/).
 
 - **Public-network mode.** A one-click lockdown for untrusted networks (hotel/café/airport wifi):
   inbound goes default-deny with your allow-list **suspended, not changed** — nothing unsolicited
-  gets in, while your own browsing, replies, and loopback keep working. An amber **🔒 Public
-  network** pill stays in the header while it's on (click it to manage); turning it off asks for
-  confirmation and restores your exact prior posture. Toggle in the **Inbound** view.
+  gets in, while your own browsing, replies, and loopback keep working. It's an **always-visible
+  header toggle** (🔓/🔒 **Public network**) so you can flip it in one click and never forget it's
+  on; turning it off asks for confirmation and restores your exact prior posture. Also toggleable
+  from the **Inbound** view.
 - Default-deny inbound now always accepts **essential ICMPv6 neighbor discovery** (NS/NA/RA) — a
   default-deny input chain that drops NDP breaks IPv6 entirely.
+
+### Changed
+
+- **Inbound broadcast/multicast is dropped silently, not logged.** mDNS/SSDP/DLNA/Plex discovery
+  chatter was flooding the blocked-inbound feed (thousands of rows/hour on a busy LAN) and burying
+  the unicast knocks that matter (a port scan, an SSH probe). It's still blocked — just no longer
+  logged as a "blocked" event. An explicit allow-list entry still wins.
+
+### Fixed
+
+- **Feed search now matches IP addresses**, not just the process and resolved hostname — so
+  searching `192.0.2.10` finds a connection even when the row displays a reverse-resolved name.
 
 ## [0.1.17] — 2026-07-02
 

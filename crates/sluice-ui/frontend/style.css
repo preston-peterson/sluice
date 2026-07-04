@@ -65,7 +65,8 @@ body {
 .engine.ok .dot { background: var(--allowed); box-shadow: 0 0 6px var(--allowed); }
 .engine.off .dot { background: var(--blocked); }
 
-/* Public-network lockdown pill (#38): unmissable while active; clicking opens the Inbound view. */
+/* Public-network lockdown toggle (#38): a front-and-centre header control, always visible so you
+   can flip it in one click and never forget it's on. Muted when off, unmissable amber when on. */
 .public-pill {
   display: inline-flex;
   align-items: center;
@@ -74,15 +75,21 @@ body {
   font-size: 12px;
   font-weight: 700;
   padding: 5px 11px;
-  border: 1px solid var(--pending);
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--pending) 16%, var(--bg));
-  color: var(--pending);
+  background: transparent;
+  color: var(--muted);
   cursor: pointer;
   margin-left: 8px;
   white-space: nowrap;
 }
-.public-pill:hover { filter: brightness(1.15); }
+.public-pill:hover { border-color: var(--pending); color: var(--text); }
+.public-pill.on {
+  border-color: var(--pending);
+  background: color-mix(in srgb, var(--pending) 16%, var(--bg));
+  color: var(--pending);
+}
+.public-pill.on:hover { filter: brightness(1.15); color: var(--pending); }
 
 .mode-ctl { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .mode-ctl select {

@@ -168,6 +168,12 @@ fn ruleset(cfg: &InboundConfig) -> String {
     if !udp.is_empty() {
         rules.push_str(&format!("    udp dport {{ {} }} accept\n", ports(&udp)));
     }
+    // Silently drop broadcast/multicast (mDNS, SSDP, DLNA/Plex discovery, DHCP chatter): it floods
+    // the blocked-inbound feed with benign LAN discovery noise and buries the unicast knocks that
+    // actually matter (a port scan, an SSH probe). Placed AFTER the allow-list (an explicit allow
+    // still wins) and BEFORE the log rule, so it's dropped without logging. #38. It was already
+    // being dropped by policy — this just stops it being logged as a "blocked" event.
+    rules.push_str("    meta pkttype { broadcast, multicast } drop\n");
     // Log packets about to be dropped to NFLOG so the UI can show BLOCKED inbound (#23). `log` is
     // non-terminating and only accepted packets leave the chain above, so exactly the to-be-dropped
     // packets are logged, then the chain's `policy drop` drops them (unchanged).
@@ -256,6 +262,22 @@ mod tests {
         for c in [cfg(true, false), cfg(true, true)] {
             let r = ruleset(&c);
             assert!(r.contains("nd-neighbor-solicit"), "v6 ND must be accepted");
+        }
+    }
+
+    #[test]
+    fn broadcast_multicast_dropped_silently_after_nd_before_log() {
+        for c in [cfg(true, false), cfg(true, true)] {
+            let r = ruleset(&c);
+            let drop = r
+                .find("meta pkttype { broadcast, multicast } drop")
+                .expect("multicast drop present");
+            let nd = r.find("nd-neighbor-solicit").expect("nd accept");
+            let log = r.find("log group").expect("log rule");
+            // ND (some ND is multicast) must be accepted BEFORE the multicast drop, and the drop
+            // must come BEFORE the log rule so the noise is dropped without being logged.
+            assert!(nd < drop, "ND must precede the multicast drop");
+            assert!(drop < log, "multicast drop must precede the log rule");
         }
     }
 
