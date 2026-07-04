@@ -6,7 +6,20 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Headless TUI (`sluice-tui`)** for servers and SSH — a terminal frontend that talks to the same
+  engine over the same socket, no desktop needed. A live connection **Feed** and a **Rules** pane
+  (`Tab` to switch): block a selected connection with **b** (or the whole host with **B**), remove a
+  block with **u** (confirmed), toggle **public-network lockdown** with **p**, **filter** the feed
+  with **/**, and **?** for all keys. `sluice-tui --plain` streams the feed as plain lines for piping
+  (`sluice-tui --plain | grep -i block`). Ships in the package at `/usr/bin/sluice-tui`.
+
+### Fixed
+
+- **`sluice-rule inbound-set on` with no ports is refused** — it would enforce inbound with an empty
+  allow-list, dropping every port including SSH (a remote lockout). Pass the ports to allow, or
+  `--force` for a deliberate full lockdown.
 
 ## [0.1.18] — 2026-07-03
 

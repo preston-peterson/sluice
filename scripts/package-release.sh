@@ -38,6 +38,12 @@ install -m 0644 engine/ebpf/target/bpfel-unknown-none/release/sluice-ebpf  "$STA
 install -m 0644 engine/sluice-engine.service                               "$STAGE/sluice-engine.service"
 echo -e "  ${GREEN}✓${RESET} staged engine artifacts"
 
+# 1b. Headless TUI (root workspace / stable) — shipped so servers can drive the engine over SSH.
+echo -e "${CYAN}==>${RESET} Building the headless TUI (sluice-tui)"
+cargo build --release -p sluice-tui
+install -m 0755 target/release/sluice-tui "$STAGE/sluice-tui"
+echo -e "  ${GREEN}✓${RESET} staged sluice-tui"
+
 # 2. Combined .deb (UI + the staged engine + install/remove hooks).
 echo -e "${CYAN}==>${RESET} Building the combined .deb (UI + engine)"
 cargo tauri --version >/dev/null 2>&1 || cargo install tauri-cli --locked

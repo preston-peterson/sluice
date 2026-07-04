@@ -44,6 +44,7 @@
         "files": {
           "/usr/lib/sluice/sluice-engine": "dist-engine/sluice-engine",
           "/usr/lib/sluice/sluice-ebpf": "dist-engine/sluice-ebpf",
+          "/usr/bin/sluice-tui": "dist-engine/sluice-tui",
           "/usr/lib/systemd/system/sluice-engine.service": "dist-engine/sluice-engine.service",
           "/usr/share/gnome-shell/extensions/sluice-bandwidth@preston-peterson.github.io/metadata.json": "../../extension/metadata.json",
           "/usr/share/gnome-shell/extensions/sluice-bandwidth@preston-peterson.github.io/extension.js": "../../extension/extension.js",
