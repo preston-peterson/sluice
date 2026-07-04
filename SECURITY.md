@@ -78,6 +78,7 @@ Sluice is a firewall: a bug that *over-blocks* can take a machine offline. The d
 - **Monitor by default — traffic is never held.** Out of the box, Sluice observes and reports; it does not pause or queue connections waiting for a decision. Connections are never held hostage to the UI being responsive.
 - **Critical destinations cannot be blocked.** Both the UI and the engine refuse to write a block rule that would strand the machine. The UI rejects attempts to block `localhost`, the `.localhost` suffix, loopback addresses, or an empty (too-broad) host. The engine independently re-checks every rule it receives over the control plane and refuses loopback and the unspecified address (`0.0.0.0` / `::`), so even a bypassed UI guard cannot cut off local services or the DNS stub. (Rules written directly to the root-owned rule file by the administrator are trusted as-is.)
 - **Inbound enforcement is structurally safe.** When the inbound default-deny chain is enabled, `established`/`related` traffic and loopback are always accepted, so enabling inbound enforcement never breaks return traffic for connections you initiated. The nftables ruleset is built from a fixed template into which only validated `u16` port numbers are interpolated — never an untrusted string — and is applied atomically with no shell involved. The table is torn down on stop, on disabling enforcement, and on exit, reopening inbound traffic.
+- **Public-network lockdown raises protection without stranding you.** The one-click *public network* mode (for untrusted wifi — hotels, cafés, airports) tightens inbound to drop *all* unsolicited connections, but it still accepts `established`/`related` and loopback, so it never kills an in-progress session, and it reverses with one click (or by stopping the engine). Relatedly, the `sluice-rule inbound-set` CLI refuses to *enable* enforcement with an empty allow-list unless you pass `--force`, so you cannot accidentally fence yourself out over SSH.
 - **There is always a recovery path.** If anything goes wrong, stopping the engine immediately removes all enforcement and reopens the network:
 
   ```bash
@@ -127,6 +128,8 @@ You can verify a download yourself:
 ```bash
 minisign -Vm Sluice-Firewall_<version>_amd64.deb -P RWSn2Bxeyd35sx6sBsoLIO4TsQYVqyMxtCo/WyGddd20bSCp6gmi3P4Q
 ```
+
+**Two packages, two release tracks.** The desktop app (`sluice-firewall`) ships in the versioned releases; the headless `sluice-server` package ships in a separate `server-latest` prerelease, deliberately kept off `/releases/latest` so the desktop in-app updater only ever resolves the desktop `.deb` (never the conflicting server package). Both are signed with the same key — verify `sluice-server_<version>_amd64.deb` exactly the same way.
 
 **Key rotation.** If the signing key is ever lost or compromised, a new public key will be published here and embedded in a new release. Because an older app only trusts the older key, that transition release must be installed manually (downloaded and verified against the new key) once; auto-update resumes afterward.
 

@@ -156,6 +156,8 @@ and then the user's explicit allow-list of `(protocol, port)` entries, before dr
 
 `sluice-ui` (in `crates/sluice-ui`) is a Tauri 2 desktop app: a Rust backend with a static webview frontend. It is an unprivileged gRPC **client** of the engine. The frontend (`frontend/index.html` + `frontend/main.js`) is dependency-free — plain HTML, CSS, and JavaScript with **no build step** — so you can edit a page and reload.
 
+A **second, headless client** — `sluice-tui` (`crates/sluice-tui`) — talks to the same engine over the same socket, built with `ratatui`/`crossterm` (no Tauri, no WebKit). It's a live feed + rules pane for servers over SSH, shipped in the lean `sluice-server` package. Because enforcement lives entirely in the engine, a frontend is only ever an observer + rule editor — the two clients are interchangeable, and neither can strand the machine.
+
 ### The feed pipeline
 
 On startup the backend opens the engine's `WatchConnections` stream over the Unix socket and reconnects with backoff if the engine isn't up yet (or restarts). For each streamed `ConnEvent` it:

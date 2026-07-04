@@ -135,6 +135,31 @@ the package's maintainer scripts do all the setup for you:
 
 When it finishes, launch **Sluice** from your app menu (or run `sluice-ui`).
 
+### Headless servers (`sluice-server`)
+
+For a machine with no desktop, install the **lean server package** instead of the desktop app. It
+contains just the enforcement engine, the terminal client (`sluice-tui`), and the CLI
+(`sluice-rule`) — **no Tauri, no WebKit, no GUI libraries** (`Depends: nftables` only), so it doesn't
+drag a desktop stack onto a server.
+
+It's published as a **signed** asset in a *separate* release, kept out of the versioned desktop
+releases so the desktop in-app updater never mistakes it for the app:
+
+```bash
+# Download the .deb + its signature from the 'server-latest' release, verify, and install:
+gh release download server-latest --repo preston-peterson/sluice -p 'sluice-server_*'
+minisign -Vm sluice-server_*_amd64.deb -p sluice-release.pub   # optional: verify authenticity (SECURITY.md)
+sudo apt install ./sluice-server_*_amd64.deb
+```
+
+The engine starts as the same root `sluice-engine` service; drive it over SSH with **`sluice-tui`**
+(a full-screen feed + rules UI) or **`sluice-rule`** (scriptable CLI). `sluice-tui --plain` streams
+the feed as plain lines for piping.
+
+> **One or the other.** `sluice-server` **conflicts** with the desktop `sluice-firewall` package —
+> installing one displaces the other. They share the engine, its rule store (`/var/lib/sluice`), and
+> its config (`/etc/sluice`), so switching between them keeps your rules and allow-list.
+
 ### Install from source (`./install.sh`)
 
 If you're working from a checkout of the repository (developers, or to install a
@@ -371,7 +396,13 @@ newer release exists, an **Update now** button downloads that release's `.deb`,
 verifies its SHA-256, and installs it via a polkit password prompt (the app never
 runs as root). When it finishes, click **Restart now** to launch the new version.
 This is opt-in and is the only feature that reaches the network. If you'd rather do
-it by hand, the two manual paths below do the same thing.
+it by hand, the two manual paths below do the same thing. (The in-app updater always
+resolves the **desktop** package from the latest release — it never picks up the
+separate `sluice-server` build.)
+
+> **Headless `sluice-server`** has no in-app updater — update it by installing a newer
+> `.deb` from the [`server-latest`](https://github.com/preston-peterson/sluice/releases/tag/server-latest)
+> release: `sudo apt install ./sluice-server_<version>_amd64.deb`.
 
 Any update (in-app or manual) is **rollback-protected**: the package snapshots the
 current engine first, and if the new engine fails to attach within ~15s it restores

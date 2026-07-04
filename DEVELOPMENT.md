@@ -174,6 +174,11 @@ sluice/
   restarts), samples total host throughput from `/proc/net/dev` for the bandwidth graph,
   and does offline country lookups from a local database. It is **entirely
   unprivileged** — every privileged action is delegated to the engine.
+- **`sluice-tui`** — the headless terminal client. Also a gRPC client of the engine over the same
+  socket, but built with `ratatui`/`crossterm` instead of Tauri — **no WebKit, no GUI libraries**. A
+  live feed + rules pane (block/unblock, the public-network toggle, filter, help), plus a `--plain`
+  line mode for piping. Ships in the lean `sluice-server` package for headless boxes. Same root
+  workspace as the app (stable toolchain).
 - **`sluice-proto`** — the gRPC contract. `build.rs` compiles `proto/sluice.proto` into
   Rust server + client stubs at build time (this is why `protoc` is a hard prerequisite).
   The generated code is shared by both the desktop app and the engine loader.
@@ -208,9 +213,11 @@ Run `just` with no arguments to list everything. The recipes you'll use most:
 | `just check` | The CI gate: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` over the root workspace. |
 | `just fmt` | Auto-format the tree (`cargo fmt --all`). |
 | `just ui` | Run the desktop app (`cargo run -p sluice-ui`). Connects to the engine over the Unix socket. |
+| `just tui` | Run the headless terminal client (`cargo run -p sluice-tui`) against a running engine. |
 | `just engine-build` | Build the engine: the eBPF object (nightly) **and** the host loader (`engine/ebpf` then `engine/loader`, both release). |
 | `just engine-install` | `engine-build` + `sudo engine/install.sh` — install the engine as a root systemd service. |
-| `just package` | Build an installable `.deb` (release build + the Tauri bundler). Output under `target/release/bundle/deb/`. Needs the Tauri CLI. |
+| `just package` | Build the desktop `.deb` (release build + the Tauri bundler). Output under `target/release/bundle/deb/`. Needs the Tauri CLI. |
+| `just package-server` | Build the lean **server** `.deb` (engine + `sluice-tui` + `sluice-rule`, no WebKit) into `dist/`. |
 | `just audit` | Supply-chain scan of dependencies against the security advisory database (`cargo audit`). Kept separate from `check`. |
 | `just geoip` | Fetch the offline IP-to-country database for destination-country lookups. Per-machine; not committed; read locally at runtime with no network calls. |
 
