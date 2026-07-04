@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.20] — 2026-07-04
+
 ### Added
 
 - **Lean server package (`sluice-server`).** A headless install with just the enforcement engine, the
@@ -334,7 +338,8 @@ traffic by default.
 - **Local data at rest.** History and configuration are stored with `0600`
   permissions in a `0700` directory.
 
-[Unreleased]: https://github.com/preston-peterson/sluice/compare/v0.1.19...HEAD
+[Unreleased]: https://github.com/preston-peterson/sluice/compare/v0.1.20...HEAD
+[0.1.20]: https://github.com/preston-peterson/sluice/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/preston-peterson/sluice/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/preston-peterson/sluice/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/preston-peterson/sluice/compare/v0.1.16...v0.1.17
