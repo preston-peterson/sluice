@@ -7,6 +7,9 @@ live decision feed and a two-click allow/block workflow.
 Why it exists: on a typical desktop it's *hard to see what's connecting out* and *hard to find
 and allow the traffic you actually want*. Sluice puts that front-and-center.
 
+![The Sluice desktop app: a live connection feed with two-click allow/block, verdict count chips, the
+left-rail views, and the firewall-rules panel](docs/images/desktop.png)
+
 ## Architecture
 
 Sluice is two parts with a clean privilege split:
@@ -51,6 +54,11 @@ Sluice is two parts with a clean privilege split:
 - **Headless** — a **terminal UI** (`sluice-tui`) and a lean **`sluice-server` package** (engine +
   TUI + CLI, no desktop, no WebKit) drive the same engine over SSH: live feed, block/unblock, the
   public-network toggle, filter, and a `--plain` pipe mode.
+
+The headless terminal client (`sluice-tui`) — the same engine, no desktop, over SSH:
+
+![The Sluice headless TUI: a live feed pane and a rules pane, with block/unblock, a public-network
+lockdown toggle, filtering, and inbound-enforcement status](docs/images/tui.png)
 - **Safe by default** — the default posture is monitor (never holds traffic); the engine is
   default-allow + denylist, so there's no lockout risk. Recovery is always
   `sudo systemctl stop sluice-engine`.

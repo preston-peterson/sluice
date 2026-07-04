@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"/><link rel="stylesheet" href="style.css"/>
+<style>body{width:1100px;height:720px;overflow:hidden}#bwdock{display:none}</style>
+</head><body>
+  <header id="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 256 256" aria-hidden="true">
+          <rect x="9.5" y="9.5" width="237" height="237" rx="46" fill="#181a26"/>
+          <circle cx="127.5" cy="127.5" r="82" fill="none" stroke="#2f6fed" stroke-width="8"/>
+          <circle cx="127.5" cy="127.5" r="54" fill="none" stroke="#2f6fed" stroke-width="8"/>
+          <circle cx="127.5" cy="127.5" r="18" fill="#b4cdff"/>
+        </svg>
+        Sluice<span class="sub">network activity</span>
+      </div>
+      <div class="topbar-right"><span id="app-version" class="app-version">v0.1.20</span></div>
+    </div>
+    <div class="topbar-row topbar-row2">
+      <span id="engine" class="engine ok"><span class="dot"></span><span id="engine-text">engine: connected</span></span>
+      <button id="public-pill" class="public-pill" type="button">🔓 Public network</button>
+      <span class="vsep"></span>
+      <div class="counts">
+        <button class="count new" type="button"><b>3</b> new</button>
+        <button class="count pending" type="button"><b>0</b> pending</button>
+        <button class="count allowed" type="button"><b>142</b> allowed</button>
+        <button class="count blocked" type="button"><b>6</b> blocked</button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <nav id="rail">
+      <button class="rail-item active" type="button"><span class="ic">≣</span> Feed</button>
+      <button class="rail-item" type="button"><span class="ic">▥</span> Usage</button>
+      <button class="rail-item" type="button"><span class="ic">▦</span> Apps</button>
+      <button class="rail-item" type="button"><span class="ic">◎</span> Destinations</button>
+      <button class="rail-item" type="button"><span class="ic">⛨</span> Security</button>
+      <button class="rail-item" type="button"><span class="ic">⬇</span> Inbound</button>
+      <div class="rail-sep"></div>
+      <button class="rail-item" type="button"><span class="ic">⌫</span> Clear history</button>
+      <button class="rail-item" type="button"><span class="ic">⚙</span> Settings</button>
+    </nav>
+    <div id="content">
+      <section class="view active" data-view="feed">
+        <div class="feed-grid">
+          <section class="feed-col">
+            <div class="toolbar">
+              <input id="filter" type="text" placeholder="Filter by process or host…"/>
+              <select id="window"><option>Live</option></select>
+              <button class="toggle-btn" type="button">Group</button>
+              <button class="toggle-btn" type="button">Hide DNS</button>
+              <button class="toggle-btn" type="button">All directions</button>
+              <button class="toggle-btn" type="button">Unreviewed</button>
+              <button class="toggle-btn" type="button">Filters ▾</button>
+              <span class="feed-refresh"><span class="feed-status st-live"><span class="dot"></span><span>live</span></span>
+                <button class="toggle-btn" type="button">⏸ Pause</button></span>
+            </div>
+            <ul id="feed">
+              <li class="row allowed"><span class="pill allowed">✓ allowed</span>
+                <div class="meta"><div><span class="row-time">14:32:07</span><span class="proc">firefox</span><span class="dest mono"> → github.com:443</span> <span class="port-badge">HTTPS</span><span class="why">· tcp</span></div>
+                <div class="path mono">/usr/lib/firefox/firefox</div></div>
+                <div class="actions"><button class="allow">Allow</button><button class="block">Block</button></div></li>
+
+              <li class="row allowed"><span class="pill allowed">✓ allowed</span>
+                <div class="meta"><div><span class="row-time">14:32:05</span><span class="proc">node</span><span class="dest mono"> → registry.npmjs.org:443</span> <span class="count-badge">×12</span> <span class="port-badge">HTTPS</span><span class="why">· tcp</span></div>
+                <div class="path mono">/usr/bin/node</div></div>
+                <div class="actions"><button class="allow">Allow</button><button class="block">Block</button></div></li>
+
+              <li class="row allowed"><span class="pill allowed">✓ allowed</span>
+                <div class="meta"><div><span class="row-time">14:32:03</span><span class="in-pill">⬇ INBOUND</span><span class="dest mono"> 198.51.100.7:22</span> <span class="port-badge">SSH</span><span class="why">· tcp</span></div></div>
+                <div class="actions"><button class="allow">Allow</button><button class="block">Block</button></div></li>
+
+              <li class="row blocked"><span class="pill blocked">✕ blocked</span>
+                <div class="meta"><div><span class="row-time">14:32:01</span><span class="proc">some-app</span><span class="dest mono"> → telemetry.example.net:443</span> <span class="port-badge">HTTPS</span><span class="why">· tcp</span></div>
+                <div class="path mono">/opt/some-app/some-app</div></div>
+                <div class="actions"><button class="allow">Allow</button><button class="block">Block</button></div></li>
+
+              <li class="row allowed"><span class="pill allowed">✓ allowed</span>
+                <div class="meta"><div><span class="row-time">14:31:58</span><span class="proc">spotify</span><span class="dest mono"> → audio.example.com:443</span> <span class="reviewed-badge">✓ reviewed</span> <span class="port-badge">HTTPS</span><span class="why">· tcp</span></div>
+                <div class="path mono">/snap/spotify/current/usr/share/spotify/spotify</div></div>
+                <div class="actions"><button class="allow">Allow</button><button class="block">Block</button></div></li>
+
+              <li class="row blocked"><span class="pill blocked">✕ blocked</span>
+                <div class="meta"><div><span class="row-time">14:31:55</span><span class="in-pill">⬇ INBOUND</span><span class="dest mono"> 203.0.113.14:3389</span> <span class="port-badge">RDP</span><span class="why">· tcp</span></div></div>
+                <div class="actions"><button class="allow">Allow</button><button class="block">Block</button></div></li>
+
+              <li class="row allowed"><span class="pill allowed">✓ allowed</span>
+                <div class="meta"><div><span class="row-time">14:31:52</span><span class="proc">gnome-shell</span><span class="dest mono"> → connectivity-check.example.org:80</span> <span class="new-badge">NEW</span> <span class="port-badge">HTTP</span><span class="why">· tcp</span></div>
+                <div class="path mono">/usr/bin/gnome-shell</div></div>
+                <div class="actions"><button class="allow">Allow</button><button class="block">Block</button></div></li>
+            </ul>
+          </section>
+          <aside class="rules-col">
+            <div class="rules-head">Firewall rules <span class="muted">(2)</span></div>
+            <ul id="rules-list">
+              <li class="app-card"><div class="app-row"><div class="app-who"><div class="app-name mono" style="color:var(--blocked)">DENY</div><div class="app-path mono">any → telemetry.example.net</div></div><div class="app-acts"><button class="mini">Remove</button></div></div></li>
+              <li class="app-card"><div class="app-row"><div class="app-who"><div class="app-name mono" style="color:var(--blocked)">DENY</div><div class="app-path mono">any → 203.0.113.14 (any port)</div></div><div class="app-acts"><button class="mini">Remove</button></div></div></li>
+            </ul>
+          </aside>
+        </div>
+      </section>
+    </div>
+  </main>
+</body></html>
