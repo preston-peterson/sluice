@@ -17,7 +17,7 @@ tokio.workspace = true
 anyhow.workspace = true
 # UDS client transport — same connector pattern as sluice-ui (a custom connector over a tokio
 # UnixStream), matching the versions tonic 0.12 already pulls in.
-tower = { version = "0.4", features = ["util"] }
+tower = { version = "0.5", features = ["util"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 # Terminal UI. ratatui re-exports crossterm, so we use `ratatui::crossterm` and never risk a
 # version mismatch between the two.
