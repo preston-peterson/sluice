@@ -598,27 +598,33 @@ async fn engine_connect(uds: &str) -> Result<Client> {
 }
 
 /// Stream connection events to the UI, reconnecting if the engine restarts.
-async fn stream_task(uds: String, tx: mpsc::Sender<Msg>) {
+async fn stream_task(uds: String, feed_tx: mpsc::Sender<Msg>, ui_tx: mpsc::Sender<Msg>) {
     loop {
         // Ignore the error kind — any stream end (engine restart, connect failure) means "reconnect".
-        let _ = run_stream(&uds, &tx).await;
-        if tx.send(Msg::Connected(false)).await.is_err() {
+        let _ = run_stream(&uds, &feed_tx, &ui_tx).await;
+        if ui_tx.send(Msg::Connected(false)).await.is_err() {
             return;
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
 
-async fn run_stream(uds: &str, tx: &mpsc::Sender<Msg>) -> Result<()> {
+// Connection-state changes go on the priority (ui) channel; the high-volume event stream goes on the
+// feed channel, so a flood of events can never delay a "connected/offline" flip.
+async fn run_stream(
+    uds: &str,
+    feed_tx: &mpsc::Sender<Msg>,
+    ui_tx: &mpsc::Sender<Msg>,
+) -> Result<()> {
     let mut client = engine_connect(uds).await.context("connect")?;
     let mut stream = client
         .watch_connections(WatchRequest {})
         .await
         .context("watch")?
         .into_inner();
-    tx.send(Msg::Connected(true)).await.ok();
+    ui_tx.send(Msg::Connected(true)).await.ok();
     while let Some(ev) = stream.message().await? {
-        if tx.send(Msg::Event(Box::new(ev))).await.is_err() {
+        if feed_tx.send(Msg::Event(Box::new(ev))).await.is_err() {
             break;
         }
     }
@@ -962,15 +968,19 @@ async fn main() -> Result<()> {
     }));
 
     let mut terminal = setup_terminal()?;
-    let (tx, mut rx) = mpsc::channel::<Msg>(1024);
+    // Two channels so a flooding feed can never starve input: the high-volume event stream has its
+    // own channel; keys, control results, connection state, and ticks share a small PRIORITY channel
+    // the main loop drains first (biased select). Fixes laggy keypresses on a busy engine.
+    let (feed_tx, mut feed_rx) = mpsc::channel::<Msg>(4096);
+    let (ui_tx, mut ui_rx) = mpsc::channel::<Msg>(256);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<Cmd>();
 
-    tokio::spawn(stream_task(uds.clone(), tx.clone()));
-    tokio::spawn(control_task(uds, cmd_rx, tx.clone()));
+    tokio::spawn(stream_task(uds.clone(), feed_tx, ui_tx.clone()));
+    tokio::spawn(control_task(uds, cmd_rx, ui_tx.clone()));
 
-    // Blocking key reader on its own thread → the channel.
+    // Blocking key reader on its own thread → the priority channel.
     {
-        let itx = tx.clone();
+        let itx = ui_tx.clone();
         std::thread::spawn(move || loop {
             match event::poll(Duration::from_millis(200)) {
                 Ok(true) => {
@@ -990,7 +1000,7 @@ async fn main() -> Result<()> {
 
     // Half-second tick so the clock advances even when idle.
     {
-        let ttx = tx.clone();
+        let ttx = ui_tx.clone();
         tokio::spawn(async move {
             let mut iv = tokio::time::interval(Duration::from_millis(500));
             loop {
@@ -1008,13 +1018,24 @@ async fn main() -> Result<()> {
     app.send(Cmd::RefreshRules);
     app.send(Cmd::RefreshInbound);
     terminal.draw(|f| ui(f, &app))?;
-    while let Some(msg) = rx.recv().await {
-        app.handle(msg, page);
-        // Drain any other pending messages before redrawing. On a busy feed this coalesces a burst
-        // of events — and any control result (a toast / posture change) — into ONE redraw, so
-        // actions stay snappy instead of queuing behind a backlog of feed rows.
-        while let Ok(msg) = rx.try_recv() {
-            app.handle(msg, page);
+    loop {
+        // Priority channel first (keys/control/state), then feed. Drain each so a burst coalesces
+        // into ONE redraw.
+        tokio::select! {
+            biased;
+            Some(msg) = ui_rx.recv() => {
+                app.handle(msg, page);
+                while let Ok(m) = ui_rx.try_recv() {
+                    app.handle(m, page);
+                }
+            }
+            Some(msg) = feed_rx.recv() => {
+                app.handle(msg, page);
+                while let Ok(m) = feed_rx.try_recv() {
+                    app.handle(m, page);
+                }
+            }
+            else => break,
         }
         if app.quit {
             break;
