@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.22] — 2026-07-05
+
 ### Added
 
 - **Block by hostname — name rules (E4.1).** A firewall rule can now target a **hostname** instead of a
@@ -364,7 +368,8 @@ traffic by default.
 - **Local data at rest.** History and configuration are stored with `0600`
   permissions in a `0700` directory.
 
-[Unreleased]: https://github.com/preston-peterson/sluice/compare/v0.1.21...HEAD
+[Unreleased]: https://github.com/preston-peterson/sluice/compare/v0.1.22...HEAD
+[0.1.22]: https://github.com/preston-peterson/sluice/compare/v0.1.21...v0.1.22
 [0.1.21]: https://github.com/preston-peterson/sluice/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/preston-peterson/sluice/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/preston-peterson/sluice/compare/v0.1.18...v0.1.19
