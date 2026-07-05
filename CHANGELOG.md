@@ -6,7 +6,22 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Name-rules now also match by SNI (E4.1b).** Name-rules (E4.1) previously followed a host only via
+  plaintext DNS, so they missed hosts resolved over **DoH/DoT** or reached by a **hardcoded IP**. A new
+  passive TLS-SNI snoop reads the server name from your outbound TLS ClientHellos (plaintext regardless
+  of how the IP was found) and blocks a matched host's IP — so a name-rule catches it after its first
+  connection, whatever resolved it. **Bonus for everyone:** connections that never appear in a DNS
+  answer (DoH, hardcoded IPs) now show their **real hostname** in the feed instead of a bare IP.
+  Read-only capture, no new lockout surface. (Limits: reactive — the first connection completes; an
+  Encrypted ClientHello would hide the SNI. Inline first-connection blocking is a later addition.)
+
+### Changed
+
+- **The "auto-check for updates" setting is now stored by the engine-side app**, not the webview, so
+  the choice reliably survives restarts (it was the only Setting kept in browser storage). Still off by
+  default and disclosed (SEC-007).
 
 ## [0.1.22] — 2026-07-05
 
