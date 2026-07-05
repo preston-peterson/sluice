@@ -57,6 +57,12 @@ impl DnsCache {
             .map(|(ip, (name, _))| (*ip, name.clone()))
             .collect()
     }
+
+    /// Record an IP→name observation from another source (the SNI snoop, E4.1b) so the feed can
+    /// label DoH/hardcoded-IP connections that never appear in a plaintext DNS answer.
+    pub fn note(&self, ip: IpAddr, name: String) {
+        self.insert(ip, name);
+    }
 }
 
 /// Start the snoop on a dedicated thread (blocking `recv`). Failures (e.g. missing privilege)

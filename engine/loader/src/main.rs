@@ -34,6 +34,7 @@ mod dns;
 mod inbound;
 mod nflog;
 mod nft;
+mod sni;
 
 use anyhow::Context as _;
 use aya::{
@@ -156,6 +157,22 @@ async fn main() -> anyhow::Result<()> {
             r.apply_name_matches(answers);
         }
     });
+
+    // #E4.1b: a passive TLS-SNI snoop for names the DNS snoop can't see (DoH/DoT, hardcoded IPs). It
+    // feeds (dst_ip, sni) into the SAME name-rule path AND labels the feed, so a blocked host is
+    // caught by its ClientHello and DoH/hardcoded connections finally get a hostname.
+    {
+        let rules_for_sni = rules.clone();
+        let cache_for_sni = dns_cache.clone();
+        sni::spawn_snoop(inbound::local_ips(), move |obs| {
+            for (ip, name) in obs {
+                cache_for_sni.note(*ip, name.clone());
+            }
+            if let Ok(mut r) = rules_for_sni.lock() {
+                r.apply_name_matches(obs);
+            }
+        });
+    }
 
     // UI link: an event bus the gRPC server fans out to connected clients + the decision RPCs.
     let (events_tx, _) = broadcast::channel::<PbConnEvent>(1024);
