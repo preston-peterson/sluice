@@ -21,5 +21,5 @@ tower = { version = "0.4", features = ["util"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 # Terminal UI. ratatui re-exports crossterm, so we use `ratatui::crossterm` and never risk a
 # version mismatch between the two.
-ratatui = "0.29"
+ratatui = "0.30"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
