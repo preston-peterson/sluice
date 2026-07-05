@@ -629,7 +629,7 @@ fn data_dir() -> PathBuf {
 }
 
 /// Create the Sluice data dir if needed and lock it to the owner (0700). It holds the connection
-/// history DB and profiles (PII), so it must not be world-readable/traversable (SEC-009).
+/// history DB (PII), so it must not be world-readable/traversable (SEC-009).
 fn ensure_data_dir() -> PathBuf {
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
