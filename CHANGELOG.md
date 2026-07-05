@@ -6,7 +6,18 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Block by hostname — name rules (E4.1).** A firewall rule can now target a **hostname** instead of a
+  single IP: block `telemetry.example.com` (or `*.example.com`) once and Sluice keeps **every IP the
+  name resolves to** blocked, following it as the host rotates across addresses — so a CDN/telemetry
+  host that's a moving target by IP is no longer whack-a-mole. It's driven by the existing passive DNS
+  snoop: creating a rule seeds from already-seen IPs and new resolutions are added live. Block it from
+  the feed's decide dialog with the new **"This hostname — every IP it resolves to"** scope (the smart
+  default when you block a telemetry host), or `sluice-rule block-host <host> [port]`; the rules panel
+  shows the live IP count. Block-only and safelist-checked (a name that resolves to loopback can't
+  strand you). **Limitation:** it catches hosts resolved via plaintext DNS — DoH/DoT and hardcoded IPs
+  need SNI matching, a later addition.
 
 ## [0.1.21] — 2026-07-04
 
