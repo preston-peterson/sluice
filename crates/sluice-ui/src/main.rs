@@ -658,6 +658,27 @@ fn save_retention(days: i64) {
     }
 }
 
+fn autoupdate_path() -> PathBuf {
+    data_dir().join("autoupdate")
+}
+
+/// Read the "auto-check for updates once at launch" setting (#33). **Off by default** — SEC-007: no
+/// network call happens unless the owner opts in. Backend-persisted (like retention/autostart) so it
+/// reliably survives restarts, rather than living in webview localStorage.
+fn load_autoupdate() -> bool {
+    std::fs::read_to_string(autoupdate_path())
+        .map(|s| s.trim() == "1")
+        .unwrap_or(false)
+}
+
+fn save_autoupdate(on: bool) {
+    let _ = ensure_data_dir();
+    let p = autoupdate_path();
+    if std::fs::write(&p, if on { "1" } else { "0" }).is_ok() {
+        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
 /// Delete history older than `days` (0 = no time-based pruning; the row-count cap still applies).
 fn prune_history(history: &Arc<Mutex<History>>, days: i64) {
     if days <= 0 {
@@ -794,6 +815,17 @@ fn set_retention(state: State<AppState>, days: i64) {
     }
     save_retention(d);
     prune_history(&state.history, d);
+}
+
+/// Auto-check-for-updates-at-launch preference (#33). Off by default (SEC-007); backend-persisted.
+#[tauri::command]
+fn get_autoupdate() -> bool {
+    load_autoupdate()
+}
+
+#[tauri::command]
+fn set_autoupdate(on: bool) {
+    save_autoupdate(on);
 }
 
 /// A security event (FR-053) shipped to the UI and persisted. `at_ms` is a string (JS u128 safe).
@@ -2196,6 +2228,8 @@ fn main() {
             apps_inventory,
             get_retention,
             set_retention,
+            get_autoupdate,
+            set_autoupdate,
             security_events,
             security_clear,
             geo_country,
