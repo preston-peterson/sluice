@@ -11,17 +11,19 @@ use std::{
     net::{IpAddr, Ipv4Addr},
 };
 
-const NETLINK_NETFILTER: i32 = 12;
+pub(crate) const NETLINK_NETFILTER: i32 = 12;
 const NFNLGRP_CONNTRACK_NEW: u32 = 1;
 
 // ctnetlink attribute types (see linux/netfilter/nfnetlink_conntrack.h). Flag bits masked off.
-const CTA_TUPLE_ORIG: u16 = 1;
-const CTA_TUPLE_IP: u16 = 1;
-const CTA_TUPLE_PROTO: u16 = 2;
-const CTA_IP_V4_SRC: u16 = 1;
-const CTA_IP_V4_DST: u16 = 2;
-const CTA_PROTO_NUM: u16 = 1;
-const CTA_PROTO_DST_PORT: u16 = 3;
+// Shared with ctacct.rs (#34), which dumps the same tuples with byte counters.
+pub(crate) const CTA_TUPLE_ORIG: u16 = 1;
+pub(crate) const CTA_TUPLE_IP: u16 = 1;
+pub(crate) const CTA_TUPLE_PROTO: u16 = 2;
+pub(crate) const CTA_IP_V4_SRC: u16 = 1;
+pub(crate) const CTA_IP_V4_DST: u16 = 2;
+pub(crate) const CTA_PROTO_NUM: u16 = 1;
+pub(crate) const CTA_PROTO_SRC_PORT: u16 = 2;
+pub(crate) const CTA_PROTO_DST_PORT: u16 = 3;
 
 /// One observed inbound connection (remote → local).
 pub struct InboundEvent {
@@ -142,7 +144,7 @@ fn parse_orig_tuple(attrs: &[u8]) -> Option<InboundEvent> {
 }
 
 /// Find a netlink attribute by type within an attribute buffer; returns its payload.
-fn find_attr(buf: &[u8], want: u16) -> Option<&[u8]> {
+pub(crate) fn find_attr(buf: &[u8], want: u16) -> Option<&[u8]> {
     let mut off = 0;
     while off + 4 <= buf.len() {
         let alen = u16::from_ne_bytes(buf[off..off + 2].try_into().ok()?) as usize;
@@ -158,6 +160,6 @@ fn find_attr(buf: &[u8], want: u16) -> Option<&[u8]> {
     None
 }
 
-fn be16(b: &[u8]) -> Option<u16> {
+pub(crate) fn be16(b: &[u8]) -> Option<u16> {
     Some(u16::from_be_bytes(<[u8; 2]>::try_from(b.get(..2)?).ok()?))
 }

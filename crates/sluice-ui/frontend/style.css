@@ -657,6 +657,76 @@ button:disabled { opacity: 0.5; cursor: default; }
   border-radius: 8px;
 }
 
+/* #34 per-app throughput strip in the dock (B) — top apps by download rate, with bars.
+   The strip is FIXED-HEIGHT: a constant row count (padded with invisible rows) and an explicit
+   per-row height, so apps appearing/disappearing never shift the content below it. */
+.bw-apps { margin-top: 8px; }
+.bw-apps:empty { display: none; } /* collapsed dock clears the strip entirely */
+/* The header doubles as the strip's own collapse toggle — hide the app list, keep the graph. */
+.bw-apps-h {
+  display: block; width: 100%; text-align: left; background: none; border: 0; padding: 0;
+  color: var(--muted); font: inherit; font-size: 11px; text-transform: uppercase;
+  letter-spacing: 0.04em; margin-bottom: 6px; cursor: pointer;
+}
+.bw-apps-h:hover { color: var(--text); }
+.bw-apps-caret { display: inline-block; width: 10px; }
+.bw-app-row { display: grid; grid-template-columns: 140px 1fr 92px; align-items: center; gap: 10px; margin-bottom: 5px; height: 18px; }
+.bw-app-row:last-child { margin-bottom: 0; }
+.bw-app-pad { visibility: hidden; } /* reserves height only — keeps the strip a constant size */
+.bw-apps-empty { grid-template-columns: 1fr; } /* the empty message spans one full-width row */
+.bw-app-n { color: var(--text); font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bw-app-bar { height: 8px; border-radius: 5px; background: var(--border); overflow: hidden; }
+.bw-app-fill { display: block; height: 8px; border-radius: 5px; background: linear-gradient(90deg, var(--accent), #4b86ff); }
+.bw-app-num { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); font-size: 12.5px; }
+
+/* #34 live per-app rate cells in the Usage table (A) + the Bandwidth view (C). */
+.usage-table td.u-rate { color: var(--accent); font-variant-numeric: tabular-nums; }
+
+/* #34 Bandwidth view (C): totals header + the full per-app table. */
+.bwv-totals { display: flex; gap: 26px; margin: 4px 0 14px; }
+.bwv-stat b { display: block; font-size: 19px; color: var(--text); font-variant-numeric: tabular-nums; }
+.bwv-stat span { font-size: 11px; color: var(--muted); }
+.usage-table tr.bwv-idle td.u-name { color: var(--muted); } /* seen this session, not moving now */
+.usage-table tr.bwv-app { cursor: pointer; }
+/* Fixed columns: rates change every second ("5.69 Mbps" → "912 Kbps" → "idle"), and an auto-layout
+   table would re-measure and jitter on every tick. Tabular numerals keep digits from shifting too. */
+.bwv-table { table-layout: fixed; width: 100%; }
+.bwv-table th, .bwv-table td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bwv-table th:nth-child(2), .bwv-table td:nth-child(2),
+.bwv-table th:nth-child(3), .bwv-table td:nth-child(3),
+.bwv-table th:nth-child(4), .bwv-table td:nth-child(4),
+.bwv-table th:nth-child(5), .bwv-table td:nth-child(5) { width: 118px; }
+.bwv-table th:nth-child(6), .bwv-table td:nth-child(6) { width: 76px; }
+.bwv-table td.num, .bwv-table th.num { font-variant-numeric: tabular-nums; }
+/* Expand-all: a real toggle (filled when on) so the mode is visible at a glance, not a bare caret.
+   Never `disabled` — a disabled button lets the click fall through to the sort header behind it. */
+.bwv-xall {
+  display: inline-flex; align-items: center; gap: 4px; vertical-align: middle;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+  color: var(--muted); font: inherit; font-size: 10px; font-weight: 600;
+  letter-spacing: 0; text-transform: none; line-height: 1;
+  padding: 3px 7px; margin-right: 9px; cursor: pointer;
+}
+.bwv-xall:hover { border-color: var(--accent); color: var(--text); }
+.bwv-xall[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.bwv-xall.dim { opacity: 0.55; } /* nothing has destinations to show right now */
+.bwv-xall-ic { font-size: 9px; }
+/* Sortable headers: click to sort, click again to flip. */
+.bwv-table th[data-bwsort] { cursor: pointer; user-select: none; }
+.bwv-table th[data-bwsort]:hover { color: var(--text); }
+.bwv-table th.sorted { color: var(--text); }
+.bwv-table th.sorted::after { content: " ▾"; font-size: 9px; opacity: 0.8; }
+.bwv-table th.sorted[data-dir="asc"]::after { content: " ▴"; }
+/* The Usage view's live rate columns (3 + 4) get a fixed width for the same reason. */
+.usage-table:not(.bwv-table) th:nth-child(3), .usage-table:not(.bwv-table) td:nth-child(3),
+.usage-table:not(.bwv-table) th:nth-child(4), .usage-table:not(.bwv-table) td:nth-child(4) {
+  width: 104px; white-space: nowrap;
+}
+.usage-table td.num { font-variant-numeric: tabular-nums; }
+/* Destination breakdown: which hosts an app's bytes are going to (tabs share one process). */
+.usage-table tr.bwv-host td { border-top: 0; padding-top: 3px; padding-bottom: 3px; }
+.usage-table tr.bwv-host td.bwv-host-name { padding-left: 30px; color: var(--muted); font-size: 12px; }
+
 /* Profiles (FR-032) */
 .prof-save { display: flex; gap: 8px; margin: 12px 0; }
 .prof-save input {

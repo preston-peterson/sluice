@@ -18,6 +18,39 @@ service SluiceEngine {
   // posture; SetInboundPolicy replaces it (and applies/removes the nftables table).
   rpc GetInboundPolicy(InboundQuery) returns (InboundPolicy);
   rpc SetInboundPolicy(InboundPolicy) returns (RuleAck);
+
+  // #34 — per-app byte throughput. A ~1Hz snapshot of the most-active apps by download/upload
+  // rate, from conntrack byte counters attributed to apps by destination. Observe-only.
+  rpc WatchAppThroughput(WatchRequest) returns (stream AppThroughput);
+}
+
+// #34 — one ~1Hz snapshot of per-app throughput (the engine emits these while a UI subscribes).
+message AppThroughput {
+  repeated AppRate apps = 1;   // sorted by download rate, highest first
+  uint64 at_unix_ms = 2;       // engine wall-clock when sampled
+}
+
+// One app's throughput within a snapshot. "App" = process name (comm); bytes are conntrack's
+// per-flow counters attributed by destination (approximate — see the engine's ctacct.rs).
+message AppRate {
+  string app = 1;                // process/comm name (the grouping key)
+  string exe = 2;                // /proc/<pid>/exe path (best-effort, for display)
+  uint64 down_bytes_per_sec = 3; // current download rate (server → us)
+  uint64 up_bytes_per_sec = 4;   // current upload rate (us → server)
+  uint64 down_bytes_total = 5;   // cumulative download this engine session
+  uint64 up_bytes_total = 6;     // cumulative upload this engine session
+  uint32 conns = 7;              // active conntrack flows attributed to this app
+  repeated HostRate hosts = 8;   // where this app's bytes are going, biggest first (capped)
+}
+
+// One destination an app is moving data to, this tick. A browser's tabs all share one process, so
+// the *destination* — not the pid — is what identifies what the traffic actually is.
+message HostRate {
+  string host = 1;               // resolved hostname (DNS/SNI snoop), else the IP
+  string ip = 2;
+  uint32 port = 3;
+  uint64 down_bytes_per_sec = 4;
+  uint64 up_bytes_per_sec = 5;
 }
 
 message InboundQuery {}

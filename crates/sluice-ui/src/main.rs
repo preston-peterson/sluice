@@ -279,6 +279,109 @@ async fn run_engine_client(
     }
 }
 
+/// One destination an app is moving data to (#34). Browser tabs all share one process, so the
+/// destination is what tells you what the traffic actually is.
+#[derive(Clone, serde::Serialize)]
+struct HostBwRow {
+    host: String, // resolved hostname, else the IP
+    ip: String,
+    port: u32,
+    down_bps: u64,
+    up_bps: u64,
+}
+
+/// One app's throughput, as sent to the frontend (#34). Bytes/sec + cumulative bytes; the
+/// frontend renders bits or bytes per the units toggle (#40).
+#[derive(Clone, serde::Serialize)]
+struct AppBwRow {
+    app: String,
+    exe: String,
+    down_bps: u64, // bytes/sec, server → us
+    up_bps: u64,   // bytes/sec, us → server
+    down_total: u64,
+    up_total: u64,
+    conns: u32,
+    hosts: Vec<HostBwRow>, // where this app's bytes are going, biggest first
+}
+
+/// A per-app throughput snapshot emitted to the frontend as the `app-throughput` event (#34).
+#[derive(Clone, serde::Serialize)]
+struct AppBwSnapshot {
+    apps: Vec<AppBwRow>,
+    at_unix_ms: u64,
+}
+
+/// #34 — stream per-app throughput snapshots from the engine and emit them to the frontend as
+/// `app-throughput`. Reconnects internally; while subscribed, the engine's conntrack sampler runs.
+async fn run_appbw_client(uds: String, app_handle: tauri::AppHandle) {
+    use sluice_proto::{sluice_engine_client::SluiceEngineClient, WatchRequest};
+    use tonic::transport::{Endpoint, Uri};
+    loop {
+        let path = uds.clone();
+        let connector = tower::service_fn(move |_: Uri| {
+            let path = path.clone();
+            async move {
+                let stream = tokio::net::UnixStream::connect(&path).await?;
+                Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(stream))
+            }
+        });
+        let channel = match Endpoint::try_from("http://127.0.0.1:50051")
+            .expect("static placeholder endpoint")
+            .connect_with_connector(connector)
+            .await
+        {
+            Ok(c) => c,
+            Err(_) => {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                continue;
+            }
+        };
+        let mut client = SluiceEngineClient::new(channel);
+        let mut stream = match client.watch_app_throughput(WatchRequest {}).await {
+            Ok(s) => s.into_inner(),
+            Err(_) => {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                continue;
+            }
+        };
+        // Ends on stream close or error (either way we reconnect below).
+        while let Ok(Some(snap)) = stream.message().await {
+            let apps = snap
+                .apps
+                .into_iter()
+                .map(|a| AppBwRow {
+                    app: a.app,
+                    exe: a.exe,
+                    down_bps: a.down_bytes_per_sec,
+                    up_bps: a.up_bytes_per_sec,
+                    down_total: a.down_bytes_total,
+                    up_total: a.up_bytes_total,
+                    conns: a.conns,
+                    hosts: a
+                        .hosts
+                        .into_iter()
+                        .map(|h| HostBwRow {
+                            host: h.host,
+                            ip: h.ip,
+                            port: h.port,
+                            down_bps: h.down_bytes_per_sec,
+                            up_bps: h.up_bytes_per_sec,
+                        })
+                        .collect(),
+                })
+                .collect();
+            let _ = app_handle.emit(
+                "app-throughput",
+                AppBwSnapshot {
+                    apps,
+                    at_unix_ms: snap.at_unix_ms,
+                },
+            );
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+}
+
 /// Mark the engine link down; on the true → false transition, notify the user.
 fn engine_link_down(connected: &Arc<AtomicBool>, app_handle: &tauri::AppHandle) {
     if connected.swap(false, Ordering::Relaxed) {
@@ -2319,6 +2422,14 @@ fn main() {
                         tokio::spawn(async move {
                             run_engine_client(uds, tx, connected, app_handle).await
                         });
+                    }
+
+                    // #34 per-app throughput: stream per-app byte rates from the engine and emit
+                    // them to the frontend for the bandwidth dock (B) + Usage columns (A).
+                    {
+                        let uds = engine_uds.clone();
+                        let app_handle = app_handle.clone();
+                        tokio::spawn(async move { run_appbw_client(uds, app_handle).await });
                     }
 
                     // Live bandwidth sampler (FR-060): read /proc/net/dev ~1 Hz, diff the

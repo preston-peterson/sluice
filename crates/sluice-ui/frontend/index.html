@@ -56,6 +56,8 @@
         </select>
       </div>
       <canvas id="bw-canvas" class="bw-canvas"></canvas>
+      <!-- #34: the busiest apps right now, by download rate (fed by the app-throughput event). -->
+      <div id="bw-apps" class="bw-apps"></div>
     </section>
 
     <main>
@@ -64,6 +66,7 @@
         <button class="rail-item" data-rail="usage" type="button"><span class="ic">▥</span> Usage</button>
         <button class="rail-item" data-rail="apps" type="button"><span class="ic">▦</span> Apps</button>
         <button class="rail-item" data-rail="dests" type="button"><span class="ic">◎</span> Destinations</button>
+        <button class="rail-item" data-rail="bandwidth" type="button"><span class="ic">⇅</span> Bandwidth</button>
         <button class="rail-item" data-rail="security" type="button"><span class="ic">⛨</span> Security <span id="sec-badge" class="sec-badge hidden">0</span></button>
         <button class="rail-item" data-rail="inbound" type="button"><span class="ic">⬇</span> Inbound</button>
         <div class="rail-sep"></div>
@@ -148,8 +151,8 @@
           <div class="view-head">
             <h2>Usage — top talkers</h2>
             <p class="muted small">
-              Most-active destinations by <b>connection count</b> for the selected window. (Counts are
-              connections, not bytes — the engine reports connection counts, not data volume.)
+              Most-active destinations for the selected window, with <b>live throughput</b> when viewing
+              by app. Connection counts are for the window; the ↓/↑ rates are right now (#34).
             </p>
           </div>
           <div class="usage-controls">
@@ -167,6 +170,8 @@
                 <tr>
                   <th data-sort="name">Name</th>
                   <th data-sort="count" class="num">Conns</th>
+                  <th data-sort="down_bps" class="num" title="Live download rate (by app)">↓/s</th>
+                  <th data-sort="up_bps" class="num" title="Live upload rate (by app)">↑/s</th>
                   <th data-sort="allowed" class="num">Allowed</th>
                   <th data-sort="blocked" class="num">Blocked</th>
                   <th data-sort="last_ms" class="num">Last seen</th>
@@ -176,6 +181,48 @@
             </table>
           </div>
           <div id="usage-empty" class="muted small hidden">No activity recorded for this window.</div>
+        </section>
+
+        <!-- #34: every app moving data now (the dock strip shows only the top few). -->
+        <section class="view pad" data-view="bandwidth">
+          <div class="view-head">
+            <h2>Bandwidth — by app</h2>
+            <p class="muted small">
+              Every app moving data right now, with its live rate and how much it has moved this engine
+              session. <b>Expand an app</b> to see where its bytes are going — a browser's tabs all share
+              one process, so the destination is what identifies the traffic.
+            </p>
+          </div>
+          <div class="bwv-totals">
+            <div class="bwv-stat"><b id="bwv-down">0 bps</b><span>&darr; total now</span></div>
+            <div class="bwv-stat"><b id="bwv-up">0 bps</b><span>&uarr; total now</span></div>
+            <div class="bwv-stat"><b id="bwv-session">0 B</b><span>session total</span></div>
+          </div>
+          <!-- One <tbody> per app (app row + its destination rows) so the table can be reordered
+               without rebuilding rows — clicks land, and nothing moves under the cursor. -->
+          <div class="usage-scroll">
+            <table class="usage-table bwv-table" id="bwv-table">
+              <thead>
+                <tr>
+                  <th data-bwsort="app">
+                    <button type="button" id="bwv-expand-all" class="bwv-xall" aria-pressed="false"
+                            title="Expand every app's destinations — stays on for apps that appear later">
+                      <span class="bwv-xall-ic">&#9656;</span> Expand all
+                    </button>
+                    App
+                  </th>
+                  <th class="num" data-bwsort="down_bps">&darr;/s</th>
+                  <th class="num" data-bwsort="up_bps">&uarr;/s</th>
+                  <th class="num" data-bwsort="down_total">Session &darr;</th>
+                  <th class="num" data-bwsort="up_total">Session &uarr;</th>
+                  <th class="num" data-bwsort="conns">Flows</th>
+                </tr>
+              </thead>
+            </table>
+          </div>
+          <div id="bwv-empty" class="muted small hidden">
+            No app traffic observed yet — the engine samples while this window is open.
+          </div>
         </section>
 
         <section class="view pad" data-view="apps">

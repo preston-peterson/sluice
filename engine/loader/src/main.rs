@@ -30,6 +30,7 @@ use std::{
 };
 
 mod container;
+mod ctacct;
 mod dns;
 mod inbound;
 mod nflog;
@@ -56,8 +57,8 @@ struct Key6Pod(Key6);
 unsafe impl Pod for Key6Pod {}
 use sluice_proto::{
     sluice_engine_server::{SluiceEngine, SluiceEngineServer},
-    ConnEvent as PbConnEvent, InboundAllow, InboundPolicy, InboundQuery, ListRequest,
-    Rule as PbRule, RuleAck, RuleId, RuleList, WatchRequest,
+    AppThroughput, ConnEvent as PbConnEvent, InboundAllow, InboundPolicy, InboundQuery,
+    ListRequest, Rule as PbRule, RuleAck, RuleId, RuleList, WatchRequest,
 };
 use tokio::{
     io::unix::AsyncFd,
@@ -85,6 +86,10 @@ async fn main() -> anyhow::Result<()> {
     let argv: Vec<String> = std::env::args().collect();
     if argv.get(1).map(String::as_str) == Some("lockdown") {
         return run_lockdown(argv.get(2).map(String::as_str).unwrap_or("status"), &argv);
+    }
+    if argv.get(1).map(String::as_str) == Some("ctacct-probe") {
+        ctacct::probe(); // #34 diagnostic: verify conntrack byte accounting against the live kernel
+        return Ok(());
     }
 
     // Where the compiled BPF object lives. Default points at the sibling ebpf build output;
@@ -177,6 +182,16 @@ async fn main() -> anyhow::Result<()> {
     // UI link: an event bus the gRPC server fans out to connected clients + the decision RPCs.
     let (events_tx, _) = broadcast::channel::<PbConnEvent>(1024);
 
+    // #34 per-app throughput: a destination→app map the drain loop fills from connect events, and
+    // a bus the conntrack accounting sampler fans out per-app byte rates on (idle until a UI subs).
+    let dst_app: ctacct::DstAppMap = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let (appbw_tx, _) = broadcast::channel::<AppThroughput>(16);
+    ctacct::spawn(
+        Arc::clone(&dst_app),
+        dns_cache.clone(), // resolves each destination to a hostname for the per-app drill-down
+        appbw_tx.clone(),
+    );
+
     // Inbound observer (E6.0): surface incoming connections (remote → local) in the feed.
     // Observe-only — reads conntrack NEW events, changes nothing.
     {
@@ -239,12 +254,13 @@ async fn main() -> anyhow::Result<()> {
             let uds =
                 std::env::var("SLUICE_ENGINE_UDS").unwrap_or_else(|_| DEFAULT_UDS.to_string());
             let tx = events_tx.clone();
+            let abw = appbw_tx.clone();
             let st = Arc::clone(&rules);
             let inb = Arc::clone(&inbound);
             let dc = dns_cache.clone();
             let path = PathBuf::from(&uds);
             tokio::spawn(async move {
-                if let Err(e) = serve_engine_grpc(tx, st, inb, dc, &path, uid).await {
+                if let Err(e) = serve_engine_grpc(tx, abw, st, inb, dc, &path, uid).await {
                     eprintln!("[sluice] gRPC engine server stopped: {e:#}");
                 }
             });
@@ -317,25 +333,44 @@ async fn main() -> anyhow::Result<()> {
                     }
 
                     // Fan out to the UI only when something is watching — skips the /proc
-                    // enrichment cost entirely when no UI is attached.
-                    if events_tx.receiver_count() > 0 {
+                    // enrichment cost entirely when no UI is attached. The #34 sampler needs the
+                    // same attribution, so enrich when either the feed OR bandwidth is watched.
+                    let watching_feed = events_tx.receiver_count() > 0;
+                    let watching_bw = appbw_tx.receiver_count() > 0;
+                    if watching_feed || watching_bw {
                         let (process_path, comm, process_args) = enrich(ev.pid);
-                        let _ = events_tx.send(PbConnEvent {
-                            pid: ev.pid,
-                            uid: ev.uid,
-                            dst_ip: fmt_ip(&ev),
-                            dst_port: u16::from_be(ev.dport) as u32,
-                            family: ev.family as u32,
-                            verdict: ev.verdict as u32,
-                            process_path,
-                            comm,
-                            at_unix_ms: now_ms(),
-                            dst_host: dns_cache.get(ev_ip(&ev)).unwrap_or_default(),
-                            process_args,
-                            container: containers.label(ev.pid).unwrap_or_default(),
-                            inbound: false,
-                            protocol: proto_name(ev.protocol).to_string(),
-                        });
+                        // #34: remember this destination → app so the conntrack sampler can
+                        // attribute a flow's bytes to the process that opened it (IPv4 v1).
+                        if watching_bw && ev.family == libc::AF_INET as u16 {
+                            let ip = std::net::Ipv4Addr::from(ev.daddr4.to_ne_bytes());
+                            if let Ok(mut m) = dst_app.lock() {
+                                m.insert(
+                                    (ip, u16::from_be(ev.dport)),
+                                    ctacct::AppId {
+                                        app: comm.clone(),
+                                        exe: process_path.clone(),
+                                    },
+                                );
+                            }
+                        }
+                        if watching_feed {
+                            let _ = events_tx.send(PbConnEvent {
+                                pid: ev.pid,
+                                uid: ev.uid,
+                                dst_ip: fmt_ip(&ev),
+                                dst_port: u16::from_be(ev.dport) as u32,
+                                family: ev.family as u32,
+                                verdict: ev.verdict as u32,
+                                process_path,
+                                comm,
+                                at_unix_ms: now_ms(),
+                                dst_host: dns_cache.get(ev_ip(&ev)).unwrap_or_default(),
+                                process_args,
+                                container: containers.label(ev.pid).unwrap_or_default(),
+                                inbound: false,
+                                protocol: proto_name(ev.protocol).to_string(),
+                            });
+                        }
                     }
                 }
                 guard.clear_ready();
@@ -779,16 +814,19 @@ fn owner_uid() -> Option<u32> {
 /// The engine's gRPC service: streams observed connections and serves the decision RPCs.
 struct EngineSvc {
     tx: broadcast::Sender<PbConnEvent>,
+    appbw_tx: broadcast::Sender<AppThroughput>, // #34 per-app throughput snapshots
     rules: Arc<Mutex<RuleState>>,
     inbound: Arc<Mutex<nft::Inbound>>,
     dns_cache: dns::DnsCache, // #E4.1: seed a new name-rule from already-resolved IPs
 }
 
 type EventStream = Pin<Box<dyn Stream<Item = Result<PbConnEvent, Status>> + Send>>;
+type AppBwStream = Pin<Box<dyn Stream<Item = Result<AppThroughput, Status>> + Send>>;
 
 #[tonic::async_trait]
 impl SluiceEngine for EngineSvc {
     type WatchConnectionsStream = EventStream;
+    type WatchAppThroughputStream = AppBwStream;
 
     async fn watch_connections(
         &self,
@@ -797,6 +835,17 @@ impl SluiceEngine for EngineSvc {
         eprintln!("[sluice] UI subscribed to connection stream");
         let rx = self.tx.subscribe();
         // Drop lagged markers (a slow UI just misses some rows; the feed is a live view).
+        let stream = BroadcastStream::new(rx).filter_map(|r| r.ok().map(Ok));
+        Ok(Response::new(Box::pin(stream)))
+    }
+
+    async fn watch_app_throughput(
+        &self,
+        _req: Request<WatchRequest>,
+    ) -> Result<Response<AppBwStream>, Status> {
+        eprintln!("[sluice] UI subscribed to per-app throughput");
+        // Subscribing wakes the conntrack sampler (it stays idle with no receivers).
+        let rx = self.appbw_tx.subscribe();
         let stream = BroadcastStream::new(rx).filter_map(|r| r.ok().map(Ok));
         Ok(Response::new(Box::pin(stream)))
     }
@@ -952,8 +1001,10 @@ impl SluiceEngine for EngineSvc {
 /// the owner uid and set `0600` so the unprivileged UI (and only it) can connect, with a
 /// `SO_PEERCRED` check as defence in depth. The parent dir is `0755` so the owner can traverse
 /// to the socket. Local-only — no network egress (SEC-007).
+#[allow(clippy::too_many_arguments)]
 async fn serve_engine_grpc(
     tx: broadcast::Sender<PbConnEvent>,
+    appbw_tx: broadcast::Sender<AppThroughput>,
     rules: Arc<Mutex<RuleState>>,
     inbound: Arc<Mutex<nft::Inbound>>,
     dns_cache: dns::DnsCache,
@@ -983,6 +1034,7 @@ async fn serve_engine_grpc(
         .concurrency_limit_per_connection(64)
         .add_service(SluiceEngineServer::new(EngineSvc {
             tx,
+            appbw_tx,
             rules,
             inbound,
             dns_cache,
