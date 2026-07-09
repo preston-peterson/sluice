@@ -6,7 +6,25 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Per-app bandwidth (#34).** Sluice can finally answer *"what's using my bandwidth right now?"* — it
+  previously showed only **total** host throughput and **connection counts**, never per-app bytes. The
+  engine now reads the kernel's per-flow byte counters (conntrack accounting) ~1×/sec and attributes
+  them to the process that opened the connection. Three places surface it:
+  - a **"Top apps now"** strip in the bandwidth dock — fixed height, so apps coming and going never
+    shift the feed below it; its header collapses the strip while keeping the graph;
+  - a new **Bandwidth** view in the left rail listing **every** app moving data, with live ↓/↑ rates,
+    cumulative session totals, flow counts and sortable columns. **Expand an app to see where its bytes
+    are going** — a browser proxies every tab through one process, so the destination (not the pid) is
+    what identifies the traffic. Rows hold still while your pointer is over the table, so nothing slides
+    out from under a click, and an **Expand all** toggle applies to apps that show up later too;
+  - live **↓/s ↑/s columns** in the **Usage** view when grouping by app.
+
+  Rates honour the bits/bytes preference. Attribution is by destination, so it's exact for the big
+  consumers (a download, a stream, a game) but can misattribute when two apps talk to the *same*
+  host:port — precise per-flow attribution is a later refinement. Observe-only: it reads kernel
+  counters and changes nothing about enforcement, and it costs nothing while no window is watching.
 
 ## [0.1.23] — 2026-07-05
 
