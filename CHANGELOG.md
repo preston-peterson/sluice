@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.24] — 2026-07-09
+
 ### Added
 
 - **Per-app bandwidth (#34).** Sluice can finally answer *"what's using my bandwidth right now?"* — it
@@ -405,7 +409,8 @@ traffic by default.
 - **Local data at rest.** History and configuration are stored with `0600`
   permissions in a `0700` directory.
 
-[Unreleased]: https://github.com/preston-peterson/sluice/compare/v0.1.23...HEAD
+[Unreleased]: https://github.com/preston-peterson/sluice/compare/v0.1.24...HEAD
+[0.1.24]: https://github.com/preston-peterson/sluice/compare/v0.1.23...v0.1.24
 [0.1.23]: https://github.com/preston-peterson/sluice/compare/v0.1.22...v0.1.23
 [0.1.22]: https://github.com/preston-peterson/sluice/compare/v0.1.21...v0.1.22
 [0.1.21]: https://github.com/preston-peterson/sluice/compare/v0.1.20...v0.1.21
